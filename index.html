@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="format-detection" content="telephone=no">
+<title>歯周ポケット音声入力</title>
+<style>
+/* VOICE: 診療台の横で一瞬で読める、静かで確実な道具
+   IDEA: 紙の歯周組織検査表そのもの。今どこを測っているかだけが大きく光る
+   PICTURE: 検査表（横スクロール）と、大きな現在位置・マイクボタン
+   COLOUR: 白地・濃紺の文字・黄色の現在位置・赤は4mm以上と出血だけ
+   LAYOUT: 上に現在位置とマイク、中央に検査表、下に予備のキーパッドと記録操作 */
+:root{--ink:#14202e;--mut:#5b6876;--line:#c3ccd6;--bg:#fff;--pan:#f2f4f6;--act:#ffd43b;--red:#d1342a;--blue:#0b5cad}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif;-webkit-text-size-adjust:100%}
+body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);overflow-x:clip}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;touch-action:manipulation}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+.top{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 12px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center}
+.where{line-height:1.15}
+#posMain{font-size:clamp(26px,7vw,40px);font-weight:700;letter-spacing:.02em;transition:background .25s;border-radius:8px;padding:0 4px;margin-left:-4px}
+#posMain.flash{background:var(--act)}
+#posSub{font-size:18px;color:var(--mut);margin-top:2px}
+#prog{font-size:13px;color:var(--mut)}
+.mic{width:78px;height:78px;border-radius:50%;border:0;background:var(--ink);color:#fff;display:grid;place-items:center;grid-row:span 2}
+.mic svg{width:34px;height:34px}
+.mic.on{background:var(--red);animation:pulse 1.4s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(209,52,42,.5)}70%{box-shadow:0 0 0 16px rgba(209,52,42,0)}100%{box-shadow:0 0 0 0 rgba(209,52,42,0)}}
+.heard{grid-column:1/-1;font-size:14px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:21px}
+.heard b{color:var(--ink);font-weight:600}
+.err{grid-column:1/-1;background:#fff1ef;color:#8a1d15;border:1px solid #f1b7b0;border-radius:8px;padding:8px 10px;font-size:14px;display:none}
+.err.show{display:block}
+@media (max-height:500px){.top{padding:4px 12px;gap:0 12px}#posMain{font-size:26px;display:inline}#posSub{font-size:15px;display:inline;margin-left:8px}#prog{font-size:12px}.mic{width:54px;height:54px}.mic svg{width:26px;height:26px}.heard{font-size:13px;min-height:0}}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="where">
+    <div id="posMain">右上 7番</div>
+    <div id="posSub">頬側・遠心</div>
+  </div>
+  <button id="mic" class="mic" aria-label="音声入力の開始・停止">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg>
+  </button>
+  <div id="prog">0 / 0</div>
+  <div class="heard" id="heard">マイクを1回タップすると聞き取りを始めます</div>
+  <div class="err" id="err"></div>
+</header>
+
+<style>
+.chartwrap{overflow-x:auto;-webkit-overflow-scrolling:touch;padding:10px 8px 6px;scroll-behavior:smooth}
+table.ch{border-collapse:collapse;width:max-content;margin:0 auto}
+.ch th,.ch td{border:1px solid var(--line);text-align:center;padding:0;height:30px;font-size:15px}
+.ch th{background:var(--pan);font-weight:600;font-size:12px;min-width:46px;padding:0 4px;white-space:nowrap}
+.ch th.jaw{min-width:24px;padding:0;writing-mode:vertical-rl;letter-spacing:.2em}
+.ch td.v{width:26px;min-width:26px;max-width:26px;font-variant-numeric:tabular-nums;font-weight:600;position:relative;user-select:none;-webkit-user-select:none}
+.one .ch td.v{width:42px;min-width:42px;max-width:42px}
+.ch td.dot{border-right-style:dotted}
+.ch td.tn{background:#e8eef5;font-weight:700;font-size:14px}
+.ch td.mid{border-right:3px solid var(--ink)}
+.ch tr.gap td{border:0;height:10px}
+.ch td.hi{color:var(--red)}
+.ch td.hi6{color:#fff;background:var(--red)}
+.ch td.bop::after{content:"";position:absolute;right:2px;top:2px;width:6px;height:6px;border-radius:50%;background:var(--red)}
+.ch td.prev{box-shadow:inset 0 -3px 0 #f4a19a}
+.ch td.miss{background:repeating-linear-gradient(135deg,#e3e6ea 0 4px,#f6f7f8 4px 8px);color:#9aa4ae}
+.ch td.tn.miss{text-decoration:line-through}
+.ch td.act{background:var(--act)!important;outline:3px solid var(--ink);outline-offset:-3px;color:var(--ink)}
+.chartwrap .ch th,.chartwrap .ch td{}
+@media (max-height:500px){.chartwrap{padding:4px 8px}.ch th,.ch td{height:25px;font-size:14px}.ch tr.gap td{height:5px}}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;color:var(--mut);padding:0 12px}
+.legend i{display:inline-block;width:12px;height:12px;vertical-align:-1px;margin-right:4px;border-radius:2px}
+</style>
+<div class="chartwrap" id="wrap"><div id="chart"></div></div>
+<div class="legend">
+  <span><i style="background:var(--act)"></i>今ここ</span>
+  <span><i style="background:#fff;border:1px solid var(--red);color:var(--red)"></i><b style="color:var(--red)">4</b> 4mm以上</span>
+  <span><i style="background:var(--red)"></i>6mm以上</span>
+  <span><i style="background:var(--red);border-radius:50%;width:8px;height:8px"></i>出血</span>
+  <span><i style="background:repeating-linear-gradient(135deg,#d5d9de 0 3px,#f6f7f8 3px 6px)"></i>欠損（自動で飛ばす）</span>
+  <span><i style="box-shadow:inset 0 -3px 0 #f4a19a;background:#fff;border:1px solid var(--line)"></i>前回4mm以上</span>
+</div>
+
+<style>
+.pad{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;padding:12px;max-width:640px;margin:0 auto}
+.pad button{height:48px;border-radius:10px;border:1px solid var(--line);background:#fff;font-size:20px;font-weight:600}
+.pad button.c{font-size:15px;background:var(--pan)}
+.pad button:active{background:var(--act)}
+.padhead{display:flex;justify-content:space-between;align-items:center;max-width:640px;margin:8px auto 0;padding:0 12px;font-size:13px;color:var(--mut)}
+.padhead button{border:0;background:none;color:var(--blue);font-size:13px;padding:8px 0}
+</style>
+<div class="padhead"><span>予備のキーパッド（声が通らない時に）</span><button id="padToggle">隠す</button></div>
+<div class="pad" id="pad"></div>
+
+<style>
+.rec{max-width:900px;margin:8px auto 0;padding:12px;border-top:1px solid var(--line);display:grid;gap:10px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.row label{font-size:13px;color:var(--mut);display:flex;align-items:center;gap:6px}
+.row input[type=text],.row input[type=date],.row select{height:44px;border:1px solid var(--line);border-radius:8px;padding:0 10px;font-size:16px;background:#fff}
+#pid{width:9em}#pname{width:10em}
+.btn{height:44px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:#fff;font-size:15px;font-weight:600}
+.btn.pri{background:var(--ink);color:#fff;border-color:var(--ink)}
+.chk{height:44px}
+details.help{max-width:900px;margin:0 auto 40px;padding:0 12px}
+details.help summary{padding:12px 0;font-weight:600;cursor:pointer}
+.help table{border-collapse:collapse;width:100%;font-size:14px}
+.help td{border-top:1px solid var(--line);padding:7px 6px;vertical-align:top}
+.help td:first-child{white-space:nowrap;font-weight:600;width:11em}
+.help p{font-size:14px;color:var(--mut)}
+#toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(20px);background:var(--ink);color:#fff;padding:10px 16px;border-radius:10px;font-size:15px;opacity:0;pointer-events:none;transition:.25s;max-width:90vw;z-index:20}
+#toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.modal{position:fixed;inset:0;background:rgba(20,32,46,.45);display:none;align-items:flex-end;justify-content:center;z-index:15}
+.modal.show{display:flex}
+.sheet{background:#fff;width:min(640px,100%);max-height:80vh;overflow:auto;border-radius:16px 16px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom))}
+.sheet h3{margin:0 0 10px;font-size:18px}
+.hitem{border-top:1px solid var(--line);padding:10px 0;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center}
+.hitem small{color:var(--mut)}
+.hitem .acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.hitem .btn{height:38px;font-size:13px;padding:0 10px}
+#print{display:none}
+</style>
+<section class="rec">
+  <div class="row">
+    <label>カルテID <input type="text" id="pid" inputmode="numeric" autocomplete="off"></label>
+    <label>氏名 <input type="text" id="pname" autocomplete="off" placeholder="任意"></label>
+    <label>検査日 <input type="date" id="pdate"></label>
+  </div>
+  <div class="row">
+    <label>方法 <select id="mode"><option value="6">6点法</option><option value="1">1点法</option></select></label>
+    <label class="chk"><input type="checkbox" id="inc8"> 8番も含める</label>
+    <label class="chk"><input type="checkbox" id="beep"> 確認音</label>
+  </div>
+  <div class="row">
+    <button class="btn pri" id="bSave">保存</button>
+    <button class="btn" id="bHist">過去の記録</button>
+    <button class="btn" id="bPrint">A5で印刷</button>
+    <button class="btn" id="bNew">新しい検査</button>
+    <button class="btn" id="bExport">バックアップ書き出し</button>
+    <label class="btn" style="display:inline-flex;align-items:center">バックアップ読み込み<input type="file" id="fImport" accept="application/json,.json" hidden></label>
+  </div>
+</section>
+
+<details class="help" id="help">
+  <summary>音声コマンド一覧</summary>
+  <table>
+    <tr><td>数字</td><td>「さん に さん」のように続けて言えば1マスずつ入り、自動で次へ進みます。10〜15は「じゅう」「じゅういち」のように言ってください。動揺度は0〜3だけ受け付けます。</td></tr>
+    <tr><td>右上3番 など</td><td>その歯へ飛びます（欠損で飛ばしたい時）。「右上3番 口蓋」「左下6番 動揺」のように面も指定できます。</td></tr>
+    <tr><td>欠損</td><td>今の歯を欠損にして、以後すべての面と動揺度で自動的に飛ばします（「抜歯」でも可）。歯番の数字をタップしても欠損の切り替えができます。</td></tr>
+    <tr><td>次 / スキップ</td><td>今の歯のこの面を空欄のまま次の歯へ。</td></tr>
+    <tr><td>戻る</td><td>1マス戻ります。</td></tr>
+    <tr><td>取り消し</td><td>1マス戻って、その値を消します。</td></tr>
+    <tr><td>出血</td><td>直前に入れた部位に出血の印を付けます。</td></tr>
+    <tr><td>口蓋 / 舌側 / 頬側</td><td>今の歯の反対の面へ。「裏」「表」でも通じます（誤認識しにくいのでおすすめ）。</td></tr>
+    <tr><td>動揺 / 終わり</td><td>動揺度の入力へ進みます。</td></tr>
+    <tr><td>印刷</td><td>A5の印刷画面を開きます。</td></tr>
+    <tr><td>ストップ</td><td>聞き取りを止めます。</td></tr>
+  </table>
+  <p>うまく聞き取れない時のこつ：数字は1つずつ区切らず「さんにさん」とリズムよく。iPhoneでは必ずSafariで開いてください（他のブラウザやホーム画面の全画面表示では音声認識が動かないことがあります）。データはこのiPhoneの中だけに保存され、外部には送られません。</p>
+</details>
+
+<div class="modal" id="modal"><div class="sheet" id="sheet"></div></div>
+<div id="toast"></div>
+<div id="print"></div>
+
+<style>
+@media print{
+  @page{size:A5 landscape;margin:6mm}
+  html,body{background:#fff;padding:0}
+  body>*:not(#print){display:none!important}
+  #print{display:block!important;font-size:9pt;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  #print .ph{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:1.5pt solid #000;padding-bottom:2mm;margin-bottom:2mm}
+  #print .ph h1{font-size:13pt;margin:0}
+  #print .ph div{font-size:9pt}
+  #print table.ch{width:100%;table-layout:fixed}
+  #print .ch th,#print .ch td{height:9mm;font-size:10.5pt;border-color:#777}
+  #print .ch tr.gap td{height:3mm}
+  #print .ch th{width:10mm;font-size:7pt}
+  #print .ch th.jaw{width:4mm}
+  #print .ch td.v{width:auto;min-width:0;max-width:none}
+  #print .ch th{min-width:0;padding:0}
+  #print .ch td.mid{border-right:1.5pt solid #000}
+  #print .ch td.hi6{background:#f6c9c4;color:#a1170d}
+  #print .ch td.bop::after{width:1.6mm;height:1.6mm;right:.4mm;top:.5mm}
+  #print .memo{margin-top:2mm;border:0.75pt solid #777;height:11mm;padding:1mm 2mm;font-size:7.5pt;color:#444}
+  #print .sum{display:flex;flex-wrap:wrap;gap:1mm 6mm;margin-top:2mm;font-size:8.5pt}
+  #print .note{margin-top:1.5mm;font-size:7pt;color:#444}
+}
+</style>
+
+<script>
+{
+'use strict';
+/* ---------- 基本データ ---------- */
+const QN={UR:'右上',UL:'左上',LR:'右下',LL:'左下'};
+const POSN={D:'遠心',C:'中央',M:'近心'};
+const K_DRAFT='perio.v1.draft',K_REC='perio.v1.records',K_SET='perio.v1.settings';
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const lsGet=(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}};
+const lsSet=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}};
+const clone=o=>JSON.parse(JSON.stringify(o));
+const today=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
+
+let settings=Object.assign({mode:'6',inc8:false,beep:false,pad:true},lsGet(K_SET,{}));
+let upper=[],lower=[],seq=[],firstMob=0,cells=[];
+let state={v:{},miss:{},bop:{},prev:{},cur:0,last:-1};
+
+/* ---------- 検査順の組み立て ---------- */
+function build(){
+  const n=settings.inc8?8:7,r=[];for(let k=n;k>=1;k--)r.push(k);
+  upper=r.map(k=>'UR'+k).concat(r.slice().reverse().map(k=>'UL'+k));
+  lower=r.map(k=>'LR'+k).concat(r.slice().reverse().map(k=>'LL'+k));
+  const ord=t=>t[1]==='R'?['D','C','M']:['M','C','D'];
+  const cols=list=>list.flatMap(t=>ord(t).map(p=>[t,p]));
+  seq=[];
+  if(settings.mode==='6'){
+    const uc=cols(upper),lc=cols(lower);
+    uc.forEach(([t,p])=>seq.push({id:`${t}-b-${p}`,t,k:'b',p}));               // 右上7頬側遠心 → 左上7頬側遠心
+    uc.slice().reverse().forEach(([t,p])=>seq.push({id:`${t}-l-${p}`,t,k:'l',p})); // 左上7口蓋側遠心 → 右上7口蓋側遠心
+    lc.forEach(([t,p])=>seq.push({id:`${t}-b-${p}`,t,k:'b',p}));               // 右下7頬側遠心 → 左下7頬側遠心
+    lc.slice().reverse().forEach(([t,p])=>seq.push({id:`${t}-l-${p}`,t,k:'l',p})); // 左下7舌側遠心 → 右下7舌側遠心
+  }else{
+    upper.forEach(t=>seq.push({id:`${t}-p`,t,k:'p'}));
+    lower.slice().reverse().forEach(t=>seq.push({id:`${t}-p`,t,k:'p'}));
+  }
+  firstMob=seq.length;
+  upper.forEach(t=>seq.push({id:`${t}-m`,t,k:'m'}));                  // 動揺度 右上7 → 左上7
+  lower.slice().reverse().forEach(t=>seq.push({id:`${t}-m`,t,k:'m'}));// 動揺度 左下7 → 右下7
+}
+const allTeeth=()=>upper.concat(lower);
+
+/* ---------- 状態の変化（声・キーパッド共通） ---------- */
+const valid=(st,i)=>i>=0&&i<seq.length&&!st.miss[seq[i].t];
+const fwd=(st,i)=>{while(i<seq.length&&!valid(st,i))i++;return i};
+const bwd=(st,i)=>{i--;while(i>=0&&!valid(st,i))i--;return i<0?fwd(st,0):i};
+function jump(st,t,side){
+  if(!allTeeth().includes(t))return 'rej';
+  delete st.miss[t];
+  const L=seq.length,cur=st.cur<L?seq[st.cur]:null;let k;
+  if(side==='m')k='m';
+  else if(settings.mode==='1')k=(!side&&cur&&cur.k==='m')?'m':'p';
+  else if(side)k=side;
+  else if(cur&&cur.k==='m')k='m';
+  else if(cur&&cur.t[0]===t[0])k=cur.k;
+  else k='b';
+  const i=seq.findIndex(s=>s.t===t&&s.k===k);
+  if(i<0)return 'rej';
+  st.cur=i;return 'cmd';
+}
+function apply(st,tk){
+  const L=seq.length;
+  switch(tk.t){
+    case 'n':{
+      if(st.cur>=L)return 'rej';
+      const it=seq[st.cur];
+      if(it.k==='m'?tk.v>3:tk.v>15)return 'rej';
+      st.v[it.id]=String(tk.v);st.last=st.cur;st.cur=fwd(st,st.cur+1);return 'ok';
+    }
+    case 's':{
+      if(st.cur>=L)return 'rej';
+      const it=seq[st.cur];let j=st.cur+1;
+      if(it.k==='b'||it.k==='l')while(j<L&&seq[j].t===it.t&&seq[j].k===it.k)j++;
+      st.cur=fwd(st,j);return 'cmd';
+    }
+    case 'x':{
+      const i=st.cur<L?st.cur:st.last;if(i<0||i>=L)return 'rej';
+      const t=seq[i].t;st.miss[t]=true;
+      seq.forEach(s=>{if(s.t===t){delete st.v[s.id];delete st.bop[s.id]}});
+      st.cur=fwd(st,i);return 'cmd';
+    }
+    case 'k':st.cur=bwd(st,Math.min(st.cur,L));return 'cmd';
+    case 'u':{st.cur=bwd(st,Math.min(st.cur,L));const it=seq[st.cur];if(it){delete st.v[it.id];delete st.bop[it.id]}return 'cmd'}
+    case 'o':{const i=st.last;if(i<0||i>=L||seq[i].k==='m')return 'rej';st.bop[seq[i].id]=true;return 'cmd'}
+    case 'g':st.cur=fwd(st,firstMob);return 'cmd';
+    case 'j':return jump(st,tk.tooth,tk.side);
+    case 'side':{const i=st.cur<L?st.cur:st.last;if(i<0||i>=L)return 'rej';return jump(st,seq[i].t,tk.side)}
+    default:return 'fx';
+  }
+}
+
+/* ---------- 聞き取った文字 → 命令（誤変換の吸収） ---------- */
+const K2H=s=>s.replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x60));
+const REPL=[
+  [/(みぎ|右)\s*の?\s*(うえ|上)/g,'右上'],[/(ひだり|左)\s*の?\s*(うえ|上)/g,'左上'],
+  [/(みぎ|右)\s*の?\s*(した|下)/g,'右下'],[/(ひだり|左)\s*の?\s*(した|下)/g,'左下'],
+  [/(ばん|版|晩|盤)/g,'番'],
+  [/(動揺度|同様度|どうようど|動揺|同様|どうよう|童謡)/g,' 〔m〕 '],
+  [/(口蓋|こうがい|公害|郊外|口外|後悔|航海|舌|ぜっそく|裏|うら)(側|そく|がわ)?/g,' 〔l〕 '],
+  [/(きょう|今日|教|協|強)(側|そく|足|則)/g,' 〔b〕 '],
+  [/(頬|ほお|ほほ|表|おもて)(側|そく|がわ)?/g,' 〔b〕 '],
+  [/(欠損|けっそん|決算|けつぞん|抜歯|ばっし)/g,' 〔x〕 '],
+  [/(取り消し|取消し|取消|とりけし|消して|けして|削除|さくじょ)/g,' 〔u〕 '],
+  [/(戻る|戻って|戻れ|戻|もどる|もどって|ばっく)/g,' 〔k〕 '],
+  [/(次へ|次|つぎ|すきっぷ|ぱす|飛ばして|飛ばす|とばして|とばす|ねくすと)/g,' 〔s〕 '],
+  [/(出血|しゅっけつ|ぶりでぃんぐ|bop|ぷらす)/g,' 〔o〕 '],
+  [/(印刷|いんさつ|ぷりんと)/g,' 〔p〕 '],
+  [/(すとっぷ|停止|ていし|まいくおふ)/g,' 〔z〕 '],
+  [/(終わり|おわり|終了|しゅうりょう)/g,' 〔m〕 ']
+];
+const KD={'〇':0,'零':0,'一':1,'二':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9};
+const NUMW=[['じゅうよん',14],['じゅうさん',13],['じゅういち',11],['じゅうご',15],['じゅうし',14],['じゅうに',12],['じゅう',10],
+  ['きゅう',9],['いち',1],['さん',3],['よん',4],['ろく',6],['なな',7],['しち',7],['はち',8],['ぜろ',0],['れい',0],['まる',0],['にい',2],
+  ['位置',1],['市',1],['似',2],['煮',2],['山',3],['産',3],['参',3],['酸',3],['子',5],['後',5],['語',5],['碁',5],['呉',5],['録',6],['蜂',8],['鉢',8],['球',9],['急',9],['銃',10],
+  ['に',2],['し',4],['ご',5],['く',9]];
+const TD={'1':1,'2':2,'3':3,'4':4,'5':5,'6':6,'7':7,'8':8,'いち':1,'に':2,'さん':3,'よん':4,'し':4,'ご':5,'ろく':6,'なな':7,'しち':7,'はち':8,
+  '一':1,'二':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'山':3,'子':5,'後':5,'市':1};
+const QC={'右上':'UR','左上':'UL','右下':'LR','左下':'LL'};
+const reTooth=/^(右上|左上|右下|左下)\s*の?\s*(いち|さん|よん|ろく|なな|しち|はち|[1-8]|に|し|ご|[一二三四五六七八山子後市])\s*番?\s*(〔[blm]〕)?/;
+const splitDigits=str=>(str.length===2&&+str>=10&&+str<=15)?[+str]:[...str].map(Number);
+function kanjiInt(s){let tot=0,cur=0;for(const ch of s){if(ch==='百'){tot+=(cur||1)*100;cur=0}else if(ch==='十'){tot+=(cur||1)*10;cur=0}else cur=KD[ch]}return tot+cur}
+function normalize(raw){
+  let s=K2H(String(raw).normalize('NFKC')).toLowerCase();
+  s=s.replace(/[、。，．,.!?！？・「」\-]/g,' ').replace(/ー/g,'');
+  for(const [re,rep] of REPL)s=s.replace(re,rep);
+  return s;
+}
+function tokenize(raw){
+  const s=normalize(raw),out=[];let i=0,m;
+  while(i<s.length){
+    const r=s.slice(i);
+    if((m=r.match(reTooth))){out.push({t:'j',tooth:QC[m[1]]+TD[m[2]],side:m[3]?m[3][1]:null});i+=m[0].length;continue}
+    if((m=r.match(/^〔([blmxukospz])〕/))){
+      const c=m[1];
+      out.push(c==='b'||c==='l'?{t:'side',side:c}:c==='m'?{t:'g'}:{t:c});
+      i+=m[0].length;continue;
+    }
+    if((m=r.match(/^\d+/))){splitDigits(m[0]).forEach(v=>out.push({t:'n',v}));i+=m[0].length;continue}
+    if((m=r.match(/^[一二三四五六七八九〇十百]+/))){
+      const w=m[0];
+      if(/[十百]/.test(w))splitDigits(String(kanjiInt(w))).forEach(v=>out.push({t:'n',v}));
+      else [...w].forEach(ch=>out.push({t:'n',v:KD[ch]}));
+      i+=w.length;continue;
+    }
+    const hit=NUMW.find(([w])=>r.startsWith(w));
+    if(hit){out.push({t:'n',v:hit[1]});i+=hit[0].length;continue}
+    i++;
+  }
+  return out;
+}
+
+/* ---------- 検査表の描画 ---------- */
+function chartHTML(pr){
+  const six=settings.mode==='6';
+  const half=upper.length/2;
+  const mid=j=>j===half-1?' mid':'';
+  const val=id=>pr?(state.v[id]||''):'';
+  const cls=(id,base)=>{
+    if(!pr)return base;
+    let c=base;const v=state.v[id];
+    if(v!==undefined&&v!==''&&!id.endsWith('-m')){if(+v>=4)c+=' hi';if(+v>=6)c+=' hi6'}
+    if(state.bop[id])c+=' bop';
+    return c;
+  };
+  const td=(id,base,span)=>`<td class="v ${cls(id,base)}"${span>1?` colspan="${span}"`:''}${pr?'':` id="c_${id}" data-id="${id}"`}>${esc(val(id))}</td>`;
+  const ms=t=>state.miss[t]?' miss':'';
+  const teethRow=list=>list.map((t,j)=>`<td class="tn${ms(t)}${mid(j)}"${six?' colspan="3"':''}${pr?'':` id="h_${t}" data-t="${t}"`}>${t.slice(2)}</td>`).join('');
+  const siteRow=(list,k)=>list.map((t,j)=>{
+    if(!six)return td(`${t}-p`,ms(t)+mid(j),1);
+    const ps=t[1]==='R'?['D','C','M']:['M','C','D'];
+    return ps.map((p,pi)=>td(`${t}-${k}-${p}`,ms(t)+(pi===2?mid(j):' dot'),1)).join('');
+  }).join('');
+  const mobRow=list=>list.map((t,j)=>td(`${t}-m`,ms(t)+mid(j),six?3:1)).join('');
+  const tr=(label,inner,jaw)=>`<tr>${jaw||''}<th>${label}</th>${inner}</tr>`;
+  const jawU=`<th class="jaw" rowspan="${six?4:3}">上顎</th>`,jawL=`<th class="jaw" rowspan="${six?4:3}">下顎</th>`;
+  const span=(six?upper.length*3:upper.length)+2;
+  let h='<table class="ch">';
+  if(six){
+    h+=tr('動揺',mobRow(upper),jawU)+tr('頬側',siteRow(upper,'b'))+`<tr><th>歯番</th>${teethRow(upper)}</tr>`+tr('口蓋側',siteRow(upper,'l'));
+    h+=`<tr class="gap"><td colspan="${span}"></td></tr>`;
+    h+=tr('舌側',siteRow(lower,'l'),jawL)+`<tr><th>歯番</th>${teethRow(lower)}</tr>`+tr('頬側',siteRow(lower,'b'))+tr('動揺',mobRow(lower));
+  }else{
+    h+=tr('動揺',mobRow(upper),jawU)+tr('PD',siteRow(upper))+`<tr><th>歯番</th>${teethRow(upper)}</tr>`;
+    h+=`<tr class="gap"><td colspan="${span}"></td></tr>`;
+    h+=`<tr>${jawL}<th>歯番</th>${teethRow(lower)}</tr>`+tr('PD',siteRow(lower))+tr('動揺',mobRow(lower));
+  }
+  return h+'</table>';
+}
+function renderChart(){
+  $('#chart').innerHTML=chartHTML(false);
+  $('#chart').className=settings.mode==='6'?'six':'one';
+  cells=seq.map(s=>document.getElementById('c_'+s.id));
+  lastScrolled=-1;render();
+}
+let lastScrolled=-1;
+function render(){
+  seq.forEach((s,i)=>{
+    const el=cells[i];if(!el)return;
+    const v=state.v[s.id]||'';if(el.textContent!==v)el.textContent=v;
+    const pocket=s.k!=='m'&&v!=='';
+    el.classList.toggle('hi',pocket&&+v>=4);
+    el.classList.toggle('hi6',pocket&&+v>=6);
+    el.classList.toggle('bop',!!state.bop[s.id]);
+    el.classList.toggle('miss',!!state.miss[s.t]);
+    el.classList.toggle('prev',!!state.prev[s.id]);
+    el.classList.toggle('act',i===state.cur);
+  });
+  allTeeth().forEach(t=>{const h=document.getElementById('h_'+t);if(h)h.classList.toggle('miss',!!state.miss[t])});
+  const L=seq.length,it=state.cur<L?seq[state.cur]:null;
+  if(it){
+    $('#posMain').textContent=`${QN[it.t.slice(0,2)]} ${it.t.slice(2)}番`;
+    const kn=it.k==='b'?'頬側':it.k==='l'?(it.t[0]==='U'?'口蓋側':'舌側'):it.k==='p'?'ポケット':'動揺度';
+    $('#posSub').textContent=it.p?`${kn}・${POSN[it.p]}`:kn;
+  }else{$('#posMain').textContent='入力完了';$('#posSub').textContent='「印刷」と言うとA5で印刷できます'}
+  const done=seq.filter(s=>!state.miss[s.t]&&state.v[s.id]!==undefined&&state.v[s.id]!=='').length;
+  const tot=seq.filter(s=>!state.miss[s.t]).length;
+  $('#prog').textContent=`${done} / ${tot}`;
+  if(state.cur!==lastScrolled&&it&&cells[state.cur]){
+    lastScrolled=state.cur;
+    const el=cells[state.cur],w=$('#wrap');
+    const er=el.getBoundingClientRect(),wr=w.getBoundingClientRect();
+    const x=w.scrollLeft+(er.left-wr.left)+er.width/2-w.clientWidth/2;
+    w.scrollTo({left:Math.max(0,x),behavior:'smooth'});
+  }
+}
+function flash(){const e=$('#posMain');e.classList.add('flash');clearTimeout(flash.t);flash.t=setTimeout(()=>e.classList.remove('flash'),220)}
+
+/* ---------- 音 ---------- */
+let actx=null;
+function ensureAudio(){try{if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)();if(actx.state==='suspended')actx.resume()}catch(e){}}
+function beep(f){
+  if(!settings.beep||!actx)return;
+  try{const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=f;g.gain.value=.08;o.connect(g);g.connect(actx.destination);const t=actx.currentTime;g.gain.exponentialRampToValueAtTime(.0001,t+.09);o.start(t);o.stop(t+.1)}catch(e){}
+}
+
+/* ---------- 音声認識（Safari / Chrome） ---------- */
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+let rec=null,want=false,running=false,segs={},restartT=null,fails=0,wake=null,lastResultAt=0,recycleT=null;
+function setMic(on){$('#mic').classList.toggle('on',on)}
+function showErr(msg){const e=$('#err');e.textContent=msg;e.classList.toggle('show',!!msg)}
+async function wakeOn(){try{if('wakeLock' in navigator&&!wake)wake=await navigator.wakeLock.request('screen');wake&&wake.addEventListener('release',()=>{wake=null})}catch(e){}}
+function wakeOff(){try{wake&&wake.release()}catch(e){}wake=null}
+function startListening(){
+  if(!SR){showErr('このブラウザは音声認識に対応していません。iPhoneは「Safari」で、パソコンは「Chrome」で開いてください。下のキーパッドでも入力できます。');return}
+  showErr('');want=true;fails=0;ensureAudio();wakeOn();startRec();
+}
+function stopListening(){
+  want=false;clearTimeout(restartT);clearTimeout(recycleT);
+  try{rec&&rec.stop()}catch(e){}
+  wakeOff();setMic(false);heard('聞き取りを止めました');
+}
+function startRec(){
+  segs={};
+  try{
+    rec=new SR();rec.lang='ja-JP';rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=1;
+  }catch(e){showErr('音声認識を開始できませんでした。');want=false;return}
+  rec.onstart=()=>{running=true;setMic(true);heard('聞き取り中… 数字や「右上3番」「欠損」と話してください')};
+  rec.onresult=onResult;
+  rec.onerror=e=>{
+    if(e.error==='no-speech'||e.error==='aborted')return;
+    if(e.error==='not-allowed'){want=false;showErr('マイクが許可されていません。iPhoneの「設定」→「アプリ」→「Safari」→「マイク」を「確認」か「許可」にして、ページを再読み込みしてください。')}
+    else if(e.error==='service-not-allowed'){want=false;showErr('音声認識がオフです。iPhoneの「設定」→「一般」→「キーボード」→「音声入力」をオンにし（または「Siri」をオン）、もう一度マイクを押してください。')}
+    else if(e.error==='network'){showErr('音声認識の通信ができませんでした。Wi-Fiを確認してください。自動で再開を試みます。')}
+    else if(e.error==='audio-capture'){showErr('マイクが使えません。他のアプリがマイクを使っていないか確認してください。')}
+  };
+  rec.onend=()=>{
+    running=false;
+    if(!want){setMic(false);return}
+    fails++;clearTimeout(restartT);
+    restartT=setTimeout(()=>{if(want&&!running)try{startRec()}catch(e){}},fails>4?1500:120);
+  };
+  try{rec.start()}catch(e){}
+}
+function recycleWhenQuiet(){
+  // 長く話し続けると認識が鈍るので、静かな瞬間に区切り直す
+  clearTimeout(recycleT);
+  recycleT=setTimeout(()=>{
+    const n=Object.values(segs).reduce((a,s)=>a+(s.final?0:s.ntok),0);
+    if(want&&running&&n>=24&&Date.now()-lastResultAt>1100){try{rec.stop()}catch(e){}}
+  },1200);
+}
+function onResult(e){
+  fails=0;lastResultAt=Date.now();let lastText='';
+  for(let i=e.resultIndex;i<e.results.length;i++){
+    const r=e.results[i];const text=r[0]?r[0].transcript:'';
+    lastText=text;feed(i,text,r.isFinal);
+  }
+  heard('聞こえた：<b>'+esc(lastText.slice(-40))+'</b>',true);
+  render();saveDraft();recycleWhenQuiet();
+}
+// 1つの発話(結果)ごとに「開始時点の状態」から毎回やり直す。途中で言い直されても二重入力しない
+function feed(i,text,isFinal){
+  let s=segs[i];
+  if(!s){
+    const p=segs[i-1];
+    // Safariは前の結果を含んだ文を新しい結果として送ることがある → 続きとして扱う
+    if(p&&p.text&&text.startsWith(p.text)&&text.length>p.text.length){s=segs[i]=Object.assign({},p,{final:false});p.final=true;p.dead=true}
+    else if(p&&p.text&&text===p.text&&Date.now()-p.at<1500){segs[i]=Object.assign({},p,{final:true,dead:true});return}
+    else s=segs[i]={base:clone(state),skip:0,ok:0,rej:0,fx:0,ntok:0};
+  }
+  if(s.final)return;
+  s.text=text;s.at=Date.now();
+  const toks=tokenize(text);s.ntok=toks.length;
+  const st=clone(s.base);let ok=0,rej=0;const fx=[];
+  for(const tk of toks.slice(s.skip)){const res=apply(st,tk);if(res==='ok')ok++;else if(res==='rej')rej++;else if(res==='fx')fx.push(tk.t)}
+  state=st;
+  if(ok>s.ok){beep(880);flash()}
+  if(rej>s.rej)beep(220);
+  s.ok=Math.max(s.ok,ok);s.rej=Math.max(s.rej,rej);
+  for(let k=s.fx;k<fx.length;k++)runFx(fx[k]);
+  s.fx=Math.max(s.fx,fx.length);
+  if(isFinal)s.final=true;
+}
+function runFx(c){if(c==='p'){stopListening();setTimeout(openPrint,300)}else if(c==='z')stopListening()}
+function heard(t,html){const h=$('#heard');if(html)h.innerHTML=t;else h.textContent=t}
+// 手で操作したら、聞き取り途中の発話の基準をいまの状態に置き直す
+function manual(fn){
+  fn();
+  for(const k in segs){const s=segs[k];if(!s.final){s.base=clone(state);s.skip=s.ntok;s.ok=0;s.rej=0;s.fx=0}}
+  render();saveDraft();
+}
+$('#mic').addEventListener('click',()=>{want?stopListening():startListening()});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&want){wakeOn();if(!running)startRec()}});
+
+/* ---------- キーパッド・表のタップ ---------- */
+const PAD=[['1'],['2'],['3'],['4'],['5'],['6'],['7'],['8'],['9'],['0'],['10'],['11+','n12'],
+  ['欠損','x'],['次','s'],['戻る','k'],['取消','u'],['出血','o'],['動揺','g']];
+$('#pad').innerHTML=PAD.map(([l,c])=>`<button class="${/^\d/.test(l)?'':'c'}" data-c="${c||'n'+l}">${l}</button>`).join('');
+$('#pad').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;const c=b.dataset.c;
+  if(c==='n12'){const v=+(window.prompt('ポケットの値（11〜15）','12')||'');if(v>=11&&v<=15)manual(()=>apply(state,{t:'n',v}));return}
+  manual(()=>apply(state,c[0]==='n'?{t:'n',v:+c.slice(1)}:{t:c}));
+});
+function setPad(){$('#pad').style.display=settings.pad?'':'none';$('#padToggle').textContent=settings.pad?'隠す':'表示する'}
+$('#padToggle').addEventListener('click',()=>{settings.pad=!settings.pad;lsSet(K_SET,settings);setPad()});
+$('#chart').addEventListener('click',e=>{
+  const c=e.target.closest('td[data-id]'),h=e.target.closest('td[data-t]');
+  if(c){const i=seq.findIndex(s=>s.id===c.dataset.id);if(i>=0&&!state.miss[seq[i].t])manual(()=>{state.cur=i})}
+  else if(h){const t=h.dataset.t;manual(()=>{if(state.miss[t])delete state.miss[t];else{state.miss[t]=true;seq.forEach(s=>{if(s.t===t){delete state.v[s.id];delete state.bop[s.id]}})}state.cur=fwd(state,Math.min(state.cur,seq.length-1))})}
+});
+
+/* ---------- 設定 ---------- */
+function syncSettingsUI(){$('#mode').value=settings.mode;$('#inc8').checked=settings.inc8;$('#beep').checked=settings.beep}
+function rebuild(){build();state.cur=fwd(state,0);state.last=-1;renderChart();saveDraft()}
+$('#mode').addEventListener('change',e=>{settings.mode=e.target.value;lsSet(K_SET,settings);manual(rebuild)});
+$('#inc8').addEventListener('change',e=>{settings.inc8=e.target.checked;lsSet(K_SET,settings);manual(rebuild)});
+$('#beep').addEventListener('change',e=>{settings.beep=e.target.checked;lsSet(K_SET,settings);ensureAudio();beep(880)});
+
+/* ---------- 保存・履歴 ---------- */
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('show'),2600)}
+function saveDraft(){lsSet(K_DRAFT,{state,mode:settings.mode,inc8:settings.inc8,pid:$('#pid').value,name:$('#pname').value,date:$('#pdate').value})}
+['#pid','#pname','#pdate'].forEach(s=>$(s).addEventListener('input',saveDraft));
+function records(){return lsGet(K_REC,[])}
+$('#bSave').addEventListener('click',()=>{
+  const pid=$('#pid').value.trim();if(!pid){toast('カルテIDを入れてから保存してください');$('#pid').focus();return}
+  const date=$('#pdate').value||today();
+  const rs=records();const rec={pid,name:$('#pname').value.trim(),date,mode:settings.mode,inc8:settings.inc8,v:state.v,miss:state.miss,bop:state.bop,ts:Date.now()};
+  const i=rs.findIndex(r=>r.pid===pid&&r.date===date&&r.mode===rec.mode);
+  if(i>=0)rs[i]=rec;else rs.push(rec);
+  toast(lsSet(K_REC,rs)?`保存しました（ID ${pid} / ${date}）`:'保存できませんでした（プライベートブラウズでは保存できません）');
+});
+function loadRec(r,asNew){
+  settings.mode=r.mode;settings.inc8=!!r.inc8;lsSet(K_SET,settings);syncSettingsUI();build();
+  if(asNew){
+    const prev={};Object.keys(r.v||{}).forEach(id=>{if(!id.endsWith('-m')&&+r.v[id]>=4)prev[id]=true});
+    state={v:{},miss:clone(r.miss||{}),bop:{},prev,cur:0,last:-1};$('#pdate').value=today();
+  }else{state={v:clone(r.v||{}),miss:clone(r.miss||{}),bop:clone(r.bop||{}),prev:{},cur:0,last:-1};$('#pdate').value=r.date}
+  state.cur=fwd(state,0);$('#pid').value=r.pid;$('#pname').value=r.name||'';
+  manual(renderChart);closeModal();
+  toast(asNew?`前回（${r.date}）の欠損を引き継いで新しい検査を始めます`:`${r.date} の記録を開きました`);
+}
+function openHist(){
+  const pid=$('#pid').value.trim();
+  const rs=records().map((r,i)=>Object.assign({i},r)).filter(r=>!pid||r.pid===pid).sort((a,b)=>b.date.localeCompare(a.date)||b.ts-a.ts);
+  let h=`<h3>過去の記録${pid?`（ID ${esc(pid)}）`:'（全員）'}</h3>`;
+  if(!rs.length)h+='<p>保存された記録はまだありません。</p>';
+  h+=rs.map(r=>`<div class="hitem"><div>${esc(r.date)}　ID ${esc(r.pid)} ${esc(r.name||'')}<br><small>${r.mode==='6'?'6点法':'1点法'}</small></div>
+    <div class="acts"><button class="btn" data-a="open" data-i="${r.i}">開く</button><button class="btn pri" data-a="new" data-i="${r.i}">これを元に新規</button><button class="btn" data-a="del" data-i="${r.i}">削除</button></div></div>`).join('');
+  h+='<div class="row" style="margin-top:12px"><button class="btn" data-a="close">閉じる</button></div>';
+  $('#sheet').innerHTML=h;$('#modal').classList.add('show');
+}
+function closeModal(){$('#modal').classList.remove('show')}
+$('#bHist').addEventListener('click',openHist);
+$('#modal').addEventListener('click',e=>{
+  if(e.target.id==='modal')return closeModal();
+  const b=e.target.closest('button[data-a]');if(!b)return;
+  const a=b.dataset.a,rs=records(),r=rs[+b.dataset.i];
+  if(a==='close')return closeModal();
+  if(!r)return;
+  if(a==='open')loadRec(r,false);
+  else if(a==='new')loadRec(r,true);
+  else if(a==='del'&&window.confirm(`${r.date} ID ${r.pid} の記録を削除しますか？`)){rs.splice(+b.dataset.i,1);lsSet(K_REC,rs);openHist()}
+});
+$('#bNew').addEventListener('click',()=>{
+  if(Object.keys(state.v).length&&!window.confirm('入力中の内容を消して新しい検査を始めますか？（保存済みの記録は消えません）'))return;
+  manual(()=>{state={v:{},miss:{},bop:{},prev:{},cur:0,last:-1};$('#pid').value='';$('#pname').value='';$('#pdate').value=today()});
+});
+$('#bExport').addEventListener('click',()=>{
+  const blob=new Blob([JSON.stringify({app:'perio-voice',version:1,records:records()},null,1)],{type:'application/json'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`perio-backup-${today()}.json`;document.body.appendChild(a);a.click();
+  setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);
+});
+$('#fImport').addEventListener('change',async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{
+    const d=JSON.parse(await f.text());const inc=Array.isArray(d)?d:d.records;if(!Array.isArray(inc))throw 0;
+    const rs=records();let n=0;
+    inc.forEach(r=>{if(r&&r.pid&&r.date&&r.v&&!rs.some(x=>x.pid===r.pid&&x.date===r.date&&x.mode===r.mode&&x.ts===r.ts)){rs.push(r);n++}});
+    lsSet(K_REC,rs);toast(`${n}件の記録を読み込みました`);
+  }catch(err){toast('読み込めませんでした（このアプリのバックアップファイルを選んでください）')}
+  e.target.value='';
+});
+
+/* ---------- A5印刷 ---------- */
+function openPrint(){
+  const pres=allTeeth().filter(t=>!state.miss[t]);
+  const sites=seq.filter(s=>s.k!=='m'&&!state.miss[s.t]&&state.v[s.id]!==undefined&&state.v[s.id]!=='');
+  const n4=sites.filter(s=>+state.v[s.id]>=4).length,n6=sites.filter(s=>+state.v[s.id]>=6).length;
+  const nb=sites.filter(s=>state.bop[s.id]).length;
+  const mob=pres.filter(t=>+(state.v[`${t}-m`]||0)>=1).length;
+  const pct=x=>sites.length?Math.round(x/sites.length*100)+'%':'—';
+  const d=$('#pdate').value||today(),[y,mo,da]=d.split('-');
+  const name=$('#pname').value.trim(),pid=$('#pid').value.trim();
+  $('#print').innerHTML=`<div class="ph"><h1>歯周組織検査（${settings.mode==='6'?'6点法':'1点法'}）</h1>
+    <div>氏名：${name?esc(name):'＿＿＿＿＿＿＿＿'} 様　ID：${pid?esc(pid):'＿＿＿＿'}　検査日：${+y}年${+mo}月${+da}日　東鎌ケ谷歯科</div></div>
+    ${chartHTML(true)}
+    <div class="sum"><span>現在歯数 ${pres.length}</span><span>測定部位 ${sites.length}</span><span>4mm以上 ${n4}部位（${pct(n4)}）</span><span>6mm以上 ${n6}部位（${pct(n6)}）</span><span>BOP ${nb}部位（${pct(nb)}）</span><span>動揺歯 ${mob}歯</span></div>
+    <div class="memo">所見・メモ</div>
+    <div class="note">赤字：4mm以上　赤地：6mm以上　赤点：出血　斜線：欠損</div>`;
+  try{window.print()}catch(e){toast('印刷画面を開けませんでした。Safariの共有ボタン→「プリント」から印刷してください')}
+}
+$('#bPrint').addEventListener('click',openPrint);
+
+/* ---------- 起動 ---------- */
+const d0=lsGet(K_DRAFT,null);
+if(d0&&d0.state){settings.mode=d0.mode||settings.mode;settings.inc8=!!d0.inc8;state=Object.assign({v:{},miss:{},bop:{},prev:{},cur:0,last:-1},d0.state);$('#pid').value=d0.pid||'';$('#pname').value=d0.name||'';$('#pdate').value=d0.date||today()}
+else $('#pdate').value=today();
+syncSettingsUI();setPad();build();state.cur=fwd(state,Math.min(state.cur,seq.length));renderChart();
+
+}
+</script>
+</body>
+</html>
