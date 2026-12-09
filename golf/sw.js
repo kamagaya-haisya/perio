@@ -17,7 +17,8 @@ const cacheable = url =>
   url.startsWith(scope()) ||
   url.startsWith('https://fonts.googleapis.com/') ||
   url.startsWith('https://fonts.gstatic.com/') ||
-  url.startsWith('https://cdnjs.cloudflare.com/ajax/libs/leaflet/');
+  url.startsWith('https://cdnjs.cloudflare.com/ajax/libs/leaflet/') ||
+  url.startsWith('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/');
 
 // 保存済みを即表示し、電波があれば裏で更新（stale-while-revalidate）
 self.addEventListener('fetch', e => {

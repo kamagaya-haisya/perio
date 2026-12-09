@@ -120,6 +120,25 @@ h2{font-size:15px;margin:0 0 8px;color:var(--mut);font-weight:700}
 </section>
 
 <style>
+#cmap{height:58vh;min-height:300px;border-radius:14px;overflow:hidden;margin-top:8px;background:var(--g2)}
+.ml{display:inline-block;transform:translate(-50%,-160%);background:#e0313a;color:#fff;font:700 12px/1.2 sans-serif;padding:1px 5px;border-radius:6px;white-space:nowrap}
+.ml.cur{background:#ffd400;color:#000;font-size:14px}
+.ml.d{background:rgba(0,0,0,.78);transform:translate(-50%,-50%);font-size:14px}
+</style>
+<section class="card" id="cmCard">
+  <div class="eh"><h2>コースマップ</h2><button id="cmBtn">マップを開く</button></div>
+  <p class="small hide" id="cmNote">マップはGitHub Pages版（GPS版）で表示できます。</p>
+  <div id="cmBox" class="hide">
+    <div id="cmap"></div>
+    <p class="small" id="cmInfo"></p>
+    <div class="row"><button id="cmFit">現在地とグリーンを表示</button></div>
+  </div>
+  <div class="row" id="cmSaveRow" style="margin-top:8px"><button id="cmSave">マップを端末に保存（今夜Wi‑Fiで1回）</button></div>
+  <progress id="cmProg" class="hide" max="1" value="0"></progress>
+  <p class="small" id="cmMsg"></p>
+</section>
+
+<style>
 .keys ol{margin:0;padding-left:1.4em}
 .keys li{margin:4px 0;font-size:17px}
 .dr{margin-top:8px;padding:8px 12px;border-radius:10px;background:#fde8e9;color:#7a1218;font-weight:700}
@@ -294,11 +313,11 @@ function render(){
   $('#autoBtn').textContent='GPS連動：'+(S.auto?'ON':'OFF');
   const regs=Object.keys(S.greens).map(Number).sort((a,b)=>a-b);
   $('#greenList').textContent=regs.length===18?'グリーン位置：18ホールすべて登録済み':regs.length?`グリーン登録済み：${regs.join('・')}番（${regs.length}/18）`:'グリーンはまだ登録されていません。';
-  renderRec();save();
+  renderRec();save();cmDraw();
 }
 function setHole(h){
   S.hole=(h+17)%18+1;S.dist=YD[S.tee][S.hole-1];S.elev=0;S.teeShot=true;S.auto=true;
-  render();if(me)updateGPS();
+  render();if(me)updateGPS();cmFit();
 }
 $('#prev').onclick=()=>setHole(S.hole-1);
 $('#next').onclick=()=>setHole(S.hole+1);
@@ -453,18 +472,75 @@ $('#mapBtn').onclick=async()=>{
     if(!window.L)await loadJs('https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js');
   }catch(e){$('#gpsMsg').textContent='地図を読み込めません。電波の良い場所で開いてください。';return}
   map=L.map('map',{zoomControl:true}).setView(CENTER,16);
-  L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg',{maxZoom:19,maxNativeZoom:18,attribution:'国土地理院'}).addTo(map);
+  L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg',{maxZoom:19,maxNativeZoom:18,crossOrigin:true,attribution:'国土地理院'}).addTo(map);
   marks=L.layerGroup().addTo(map);drawMarks();drawMe();
   map.on('click',e=>{const h=+$('#mapHole').value;registerGreen(h,e.latlng.lat,e.latlng.lng)});
 };
 
+/* ---------- コースマップ ---------- */
+let cm=null,cmL=null,cmTap=null;
+const TILE='https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg';
+const LCSS='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css',LJS='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js';
+const lbl=(t,cls)=>L.divIcon({className:'',html:`<span class="ml ${cls||''}">${t}</span>`,iconSize:null});
+function cmDraw(){
+  if(!cm)return;cmL.clearLayers();
+  const g=S.greens[S.hole];
+  Object.entries(S.greens).forEach(([h,p])=>{const cur=+h===S.hole;
+    L.circleMarker([p.lat,p.lon],{radius:cur?10:6,color:'#fff',weight:2,fillColor:cur?'#ffd400':'#e0313a',fillOpacity:1,interactive:false}).addTo(cmL);
+    L.marker([p.lat,p.lon],{icon:lbl(+h,cur?'cur':''),interactive:false}).addTo(cmL)});
+  const seg=(a,b,col)=>{L.polyline([[a.lat,a.lon],[b.lat,b.lon]],{color:col,weight:3,dashArray:'6 6',interactive:false}).addTo(cmL);L.marker([(a.lat+b.lat)/2,(a.lon+b.lon)/2],{icon:lbl(Math.round(yd(hav(a,b)))+'yd','d'),interactive:false}).addTo(cmL)};
+  let info='';
+  if(cmTap){
+    L.circleMarker([cmTap.lat,cmTap.lon],{radius:6,color:'#fff',weight:2,fillColor:'#111',fillOpacity:1,interactive:false}).addTo(cmL);
+    if(me){seg(me,cmTap,'#fff');info+=`現在地→タップ地点 ${Math.round(yd(hav(me,cmTap)))}yd　`}
+    if(g){seg(cmTap,g,'#ffd400');info+=`タップ地点→${S.hole}番グリーン ${Math.round(yd(hav(cmTap,g)))}yd`}
+  }else if(me&&g){seg(me,g,'#ffd400');info=`現在地→${S.hole}番グリーン ${Math.round(yd(hav(me,g)))}yd`}
+  if(me)L.circleMarker([me.lat,me.lon],{radius:7,color:'#fff',weight:2,fillColor:'#1d6cf2',fillOpacity:1,interactive:false}).addTo(cmL);
+  $('#cmInfo').textContent=info||'地図をタップすると、その地点までの距離とそこからグリーンまでの距離が出ます（刻む位置の確認に）。黄色が今のホールのグリーン、青が現在地です。';
+}
+function cmFit(){
+  if(!cm)return;cmTap=null;const g=S.greens[S.hole];
+  if(!g)cm.setView(CENTER,16);
+  else if(me&&hav(me,g)<700)cm.fitBounds([[me.lat,me.lon],[g.lat,g.lon]],{padding:[50,50],maxZoom:18});
+  else cm.setView([g.lat,g.lon],17);
+  cmDraw();
+}
+async function ensureL(){if(window.L)return;await loadCss(LCSS);await loadJs(LJS);if(!window.L)throw new Error('L')}
+$('#cmBtn').onclick=async()=>{
+  const box=$('#cmBox');const open=!box.classList.toggle('hide');
+  $('#cmBtn').textContent=open?'マップを閉じる':'マップを開く';S.cmOpen=open;save();
+  if(!open)return;
+  if(!cm){
+    try{await ensureL()}catch(e){$('#cmMsg').textContent='地図を読み込めません。電波の良い場所で開くか、先に「マップを端末に保存」を押してください。';box.classList.add('hide');$('#cmBtn').textContent='マップを開く';return}
+    cm=L.map('cmap',{zoomControl:true});
+    L.tileLayer(TILE,{maxZoom:19,maxNativeZoom:18,crossOrigin:true,attribution:'国土地理院'}).addTo(cm);
+    cmL=L.layerGroup().addTo(cm);
+    cm.on('click',e=>{cmTap={lat:e.latlng.lat,lon:e.latlng.lng};cmDraw()});
+  }
+  setTimeout(()=>{cm.invalidateSize();cmFit()},60);
+};
+$('#cmFit').onclick=cmFit;
+$('#cmSave').onclick=async()=>{
+  const prog=$('#cmProg'),msg=$('#cmMsg');
+  if(!('caches' in window)){msg.textContent='この端末では保存できません。';return}
+  const urls=[LCSS,LJS],B=[36.0245,140.3370,36.0105,140.3500];
+  for(let z=15;z<=18;z++){const a=tileXY(B[0],B[1],z).map(v=>Math.floor(v/256)),b=tileXY(B[2],B[3],z).map(v=>Math.floor(v/256));for(let x=a[0];x<=b[0];x++)for(let y=a[1];y<=b[1];y++)urls.push(TILE.replace('{z}',z).replace('{x}',x).replace('{y}',y))}
+  prog.classList.remove('hide');prog.max=urls.length;prog.value=0;msg.textContent='保存中…';
+  let c;try{c=await caches.open('miho-navi-v1')}catch(e){msg.textContent='この端末では保存できません。';prog.classList.add('hide');return}
+  let ok=0,i=0;
+  const work=async()=>{while(i<urls.length){const u=urls[i++];try{const r=await fetch(u,{mode:'cors'});if(r.ok){await c.put(u,r);ok++}}catch(e){}prog.value++}};
+  await Promise.all(Array.from({length:6},work));
+  prog.classList.add('hide');
+  msg.textContent=ok>=urls.length-2?`保存しました（${ok}件）。電波がなくてもマップが見られます。`:`${ok}/${urls.length}件だけ保存できました。電波の良い場所でもう一度押してください。`;
+};
 $('#g0Btn').onclick=()=>{S.greens=greens0();save();render();drawMarks();if(me)updateGPS();$('#gpsMsg').textContent='全ホールのグリーン位置を初期値に戻しました。'};
 /* Claude内（iframe）ではGPS不可 */
-if(inFrame){$('#frameNote').classList.remove('hide');$('#gpsTools').classList.add('hide')}
+if(inFrame){$('#frameNote').classList.remove('hide');$('#gpsTools').classList.add('hide');$('#cmBtn').classList.add('hide');$('#cmSaveRow').classList.add('hide');$('#cmNote').classList.remove('hide')}
 /* オフライン用 Service Worker（GitHub Pages版のみ） */
 if(!inFrame&&'serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('sw.js').catch(()=>{})}
 
 renderTable();render();
+if(S.cmOpen&&!inFrame){S.cmOpen=false;$('#cmBtn').click()}
 }
 </script>
 </body>
