@@ -1,0 +1,467 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="美浦ナビ">
+<meta name="theme-color" content="#0f4d32">
+<title>美浦GC クラブナビ</title>
+<meta name="claude:search" content="ゴルフ場で残り距離と高低差からクラブを選ぶ、スマホ向けのヤーデージ計算アプリ。自分の飛距離表をもとに推奨クラブ、2打目以降の刻み方、スイングのポイントを大きな文字で表示する。GPS距離計、グリーン位置登録、オフライン用の標高データ保存にも対応。キャディ、ゴルフナビ、距離計に似たツール。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Zen+Kaku+Gothic+New:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 屋外で一目で読める、キャディの声のように簡潔
+   IDEA: ヤーデージブック（キャディが持つ距離メモ帳）
+   PICTURE: 巨大な残り距離と推奨クラブそのもの
+   COLOUR and TYPE: 深いグリーン地＋白＋旗の赤 / Zen Kaku Gothic New＋数字はBarlow Semi Condensed
+   LAYOUT: 片手操作の1カラム、上から ホール→距離→高低差→推奨→キー→GPS→飛距離表 */
+:root{color-scheme:light dark;--bg:light-dark(#f2f6f0,#08140e);--ink:light-dark(#0c1f15,#eef5ef);--card:light-dark(#fff,#11241a);--line:light-dark(#d5e2d3,#23402f);--g:#0f4d32;--g2:light-dark(#e1eedd,#173826);--flag:#e0313a;--mut:light-dark(#4f6658,#9fb8a8)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Zen Kaku Gothic New","Hiragino Sans",system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+.wrap{max-width:560px;margin:0 auto;padding:0 14px 40px}
+.num{font-family:"Barlow Semi Condensed","Zen Kaku Gothic New",sans-serif;font-variant-numeric:tabular-nums}
+button,select,input{font:inherit;color:inherit}
+button{min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);cursor:pointer;padding:0 12px}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--flag);outline-offset:2px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;margin-top:12px}
+h2{font-size:15px;margin:0 0 8px;color:var(--mut);font-weight:700}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.small{font-size:13px;color:var(--mut)}
+.hide{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.top{background:var(--g);color:#fff;padding:12px 14px 14px;position:sticky;top:0;z-index:5}
+.top .in{max-width:560px;margin:0 auto}
+.nav{display:grid;grid-template-columns:52px minmax(0,1fr) 52px;gap:8px;align-items:center}
+.nav button{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.25);color:#fff;font-size:22px;height:52px}
+.hl{text-align:center;line-height:1.15}
+.hl b{font-size:30px}.hl span{display:block;font-size:14px;opacity:.85}
+.tees{display:flex;gap:6px;margin-top:10px}
+.tees button{flex:1;min-height:36px;font-size:13px;background:transparent;border-color:rgba(255,255,255,.3);color:#fff}
+.tees button[aria-pressed=true]{background:#fff;color:var(--g);font-weight:700}
+</style>
+<header class="top"><div class="in">
+  <div class="nav">
+    <button id="prev" aria-label="前のホール">◀</button>
+    <div class="hl"><b class="num" id="hNo">1番</b><span id="hInfo">PAR4 · 389Y</span></div>
+    <button id="next" aria-label="次のホール">▶</button>
+  </div>
+  <div class="tees" id="tees"></div>
+</div></header>
+
+<main class="wrap">
+
+<style>
+.dist{text-align:center}
+.dval{display:flex;align-items:baseline;justify-content:center;gap:6px}
+.dval input{width:4.2ch;border:0;background:transparent;text-align:center;font-size:clamp(76px,24vw,112px);line-height:1;font-weight:700;padding:0}
+.dval small{font-size:22px;color:var(--mut)}
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:6px}
+.steps button{font-size:18px;font-weight:700}
+.gline{margin-top:10px;font-size:14px;min-height:22px}
+.pill{display:inline-block;padding:2px 10px;border-radius:99px;background:var(--g2);font-size:13px}
+.pill.on{background:var(--g);color:#fff}
+</style>
+<section class="card dist" aria-label="残り距離">
+  <h2>グリーン（中心）までの残り距離</h2>
+  <div class="dval"><input id="dist" class="num" type="number" inputmode="numeric" min="0" max="600" aria-label="残り距離（ヤード）"><small>yd</small></div>
+  <div class="steps"><button data-d="-10">−10</button><button data-d="-1">−1</button><button data-d="1">+1</button><button data-d="10">+10</button></div>
+  <div class="gline" id="gline"></div>
+</section>
+
+<style>
+.elev input[type=range]{width:100%;height:44px;accent-color:var(--g)}
+.eh{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.eh b{font-size:20px}
+.scale{display:flex;justify-content:space-between;font-size:12px;color:var(--mut)}
+</style>
+<section class="card elev" aria-label="高低差">
+  <div class="eh"><h2>高低差</h2><b id="elLbl">平坦</b></div>
+  <input type="range" id="elev" min="-15" max="15" step="1" aria-label="高低差（メートル）">
+  <div class="scale"><span>打ち下ろし −15m</span><span>0</span><span>打ち上げ +15m</span></div>
+  <div class="row" style="margin-top:8px"><button id="el0">平坦に戻す</button><span class="small" id="elSrc">目安：高低差1mにつき約1ヤード調整</span></div>
+</section>
+
+<style>
+.opts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin-top:12px}
+.opts button{min-height:52px;font-size:14px;line-height:1.25}
+.opts button[aria-pressed=true]{background:var(--g);color:#fff;border-color:var(--g);font-weight:700}
+</style>
+<div class="opts">
+  <button id="teeBtn" aria-pressed="true">ティーショット<br><span class="small" style="color:inherit">ドライバー使用可</span></button>
+  <button id="basisBtn" aria-pressed="false">基準：トータル<br><span class="small" style="color:inherit">タップでキャリーに</span></button>
+</div>
+
+<style>
+.rec{background:var(--g);color:#fff;border:0;padding:18px}
+.rec h2{color:rgba(255,255,255,.75)}
+.club{font-size:clamp(34px,10vw,46px);font-weight:700;line-height:1.1;margin:2px 0 6px}
+.club .flag{display:inline-block;width:12px;height:12px;border-radius:2px;background:var(--flag);margin-right:8px;vertical-align:middle}
+.spec{font-size:15px;opacity:.92}
+.eff{margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,.2);font-size:15px}
+.alt{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin-top:12px}
+.alt div{background:rgba(255,255,255,.1);border-radius:12px;padding:8px 10px;font-size:14px}
+.alt b{display:block;font-size:17px}
+.plan{list-style:none;margin:12px 0 0;padding:0}
+.plan li{display:grid;grid-template-columns:4.5em minmax(0,1fr) auto;gap:8px;padding:8px 0;border-top:1px solid rgba(255,255,255,.18);align-items:baseline}
+.plan li span:last-child{white-space:nowrap;opacity:.85}
+.warn{margin-top:10px;font-size:13px;background:rgba(0,0,0,.2);border-radius:10px;padding:8px 10px}
+</style>
+<section class="card rec" aria-live="polite">
+  <h2>推奨クラブ</h2>
+  <div id="recBody"></div>
+</section>
+
+<style>
+.keys ol{margin:0;padding-left:1.4em}
+.keys li{margin:4px 0;font-size:17px}
+.dr{margin-top:8px;padding:8px 12px;border-radius:10px;background:#fde8e9;color:#7a1218;font-weight:700}
+</style>
+<section class="card keys">
+  <h2>スイングのキーポイント</h2>
+  <ol>
+    <li><b>構え</b>：リラックスして腕を体につめる</li>
+    <li><b>振り上げ</b>：半分くらいを意識する</li>
+    <li><b>振る時</b>：まっすぐ送り出す</li>
+  </ol>
+  <div class="dr hide" id="drKey">ドライバー：腰を回すことを意識する！</div>
+</section>
+
+<style>
+.gps .grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.gps button.pri{background:var(--g);color:#fff;border-color:var(--g);font-weight:700}
+.gps button.on{background:var(--flag);border-color:var(--flag);color:#fff}
+#mapBox{margin-top:10px}
+#map{height:62vh;min-height:320px;border-radius:14px;overflow:hidden;margin-top:8px;background:var(--g2)}
+.lbl{background:var(--flag);color:#fff;border:0;font-weight:700;padding:1px 6px;border-radius:6px;box-shadow:none}
+.lbl::before{display:none}
+.notice{background:var(--g2);border-radius:12px;padding:12px;font-size:14px}
+progress{width:100%;height:10px}
+</style>
+<section class="card gps" id="gpsCard">
+  <h2>GPS・グリーン登録</h2>
+  <div class="notice hide" id="frameNote">このページ（Claudeアプリ内）では、仕組み上GPSと地図が使えません。上の距離はカートナビやヤード杭の数字を入力してください。GPSを使う場合は、GitHub Pagesに置いたGPS版を開いてください。</div>
+  <div id="gpsTools">
+    <div class="grid">
+      <button class="pri" id="gpsBtn">GPS 開始</button>
+      <button id="autoBtn">GPS連動：ON</button>
+      <button id="hereBtn">今いる場所をこのホールのグリーンに登録</button>
+      <button id="markBtn">ボール地点を記録（飛距離測定）</button>
+      <button id="wakeBtn">画面を消さない：OFF</button>
+      <button id="mapBtn">地図でグリーンを登録</button>
+    </div>
+    <p class="small" id="gpsMsg">GPSは電波がなくても動きます（衛星を使うため）。</p>
+    <div style="margin-top:6px">
+      <button id="demBtn" style="width:100%">コースの標高データを保存（今夜Wi‑Fiで1回）</button>
+      <progress id="demProg" class="hide" max="1" value="0"></progress>
+      <p class="small" id="demMsg"></p>
+    </div>
+    <div id="mapBox" class="hide">
+      <div class="row"><label for="mapHole">登録するホール</label><select id="mapHole" style="min-height:44px;border-radius:10px;padding:0 8px"></select><span class="small">写真のグリーン中央をタップ → 次のホールへ自動で進みます</span></div>
+      <div id="map"></div>
+      <p class="small">ホール番号の確認は <a href="https://booking.gora.golf.rakuten.co.jp/guide/layout_disp/c_id/80114" target="_blank" rel="noopener">コースレイアウト（楽天GORA）</a> を見比べてください。航空写真：国土地理院。</p>
+    </div>
+    <p class="small" id="greenList"></p>
+  </div>
+</section>
+
+<style>
+.ct{width:100%;border-collapse:collapse;font-size:15px}
+.ct th{text-align:left;font-size:13px;color:var(--mut);font-weight:500;padding:4px}
+.ct td{padding:3px 4px;border-top:1px solid var(--line)}
+.ct td:nth-child(n+2),.ct th:nth-child(n+2){text-align:right;width:5.5em}
+.ct input{width:4.5em;min-height:40px;font-size:16px;text-align:right;border:1px solid var(--line);border-radius:8px;background:transparent;padding:0 6px}
+</style>
+<section class="card">
+  <h2>マイ飛距離表（yd）— 数字を直すと保存されます</h2>
+  <table class="ct"><thead><tr><th>クラブ</th><th>キャリー</th><th>トータル</th></tr></thead><tbody id="ctb"></tbody></table>
+  <div class="row" style="margin-top:10px"><button id="ctReset">PDFの数値に戻す</button></div>
+</section>
+
+<style>
+textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,monospace;border:1px solid var(--line);border-radius:10px;background:transparent;color:inherit;padding:8px}
+</style>
+<section class="card">
+  <h2>バックアップ（グリーン位置と飛距離表）</h2>
+  <div class="row"><button id="expBtn">書き出してコピー</button><button id="impBtn">貼り付けて読み込む</button></div>
+  <textarea id="bk" aria-label="バックアップ用テキスト" placeholder="ここに書き出し／貼り付け"></textarea>
+  <p class="small" id="bkMsg"></p>
+</section>
+
+<p class="small" style="margin-top:16px">コースデータ：美浦ゴルフ倶楽部（パー72）。ヤードは楽天GORA掲載値。距離はグリーン中心までの目安です。</p>
+</main>
+
+<script>
+{
+const $=s=>document.querySelector(s);
+const CL0=[
+ {n:'SW（1/3）',c:20,t:25},{n:'SW（ハーフ）',c:35,t:40},{n:'SW（フル）',c:45,t:59},
+ {n:'PW',c:70,t:79},{n:'9番アイアン',c:77,t:89},{n:'8番アイアン',c:77,t:95},
+ {n:'7番アイアン',c:102,t:113},{n:'6番アイアン',c:98,t:121},{n:'7番ウッド',c:113,t:142},
+ {n:'5番ウッド',c:117,t:148},{n:'3番ウッド',c:106,t:141},{n:'ドライバー',c:150,t:185,dr:1}];
+const PAR=[4,5,4,4,3,5,3,4,4,4,4,3,5,4,3,4,4,5];
+const YD={
+ Black:[438,571,421,447,173,524,225,385,409,390,396,132,560,390,226,339,426,558],
+ Blue:[418,557,399,416,163,502,202,357,375,361,365,131,522,372,196,311,401,521],
+ White:[389,536,372,398,150,476,175,329,349,312,336,119,500,350,174,284,378,482],
+ Red:[300,482,276,362,118,447,149,293,297,285,280,107,407,303,118,215,304,449]};
+const CENTER=[36.0175,140.3418];
+const KEY='miho-golf-v1';
+const clone=a=>a.map(c=>Object.assign({},c));
+let S={hole:1,tee:'White',dist:389,elev:0,teeShot:true,basis:'t',auto:true,clubs:clone(CL0),greens:{},mark:null};
+try{const o=JSON.parse(localStorage.getItem(KEY));if(o)Object.assign(S,o)}catch(e){}
+if(!Array.isArray(S.clubs)||S.clubs.length!==CL0.length)S.clubs=clone(CL0);
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+let inFrame=true;try{inFrame=window.self!==window.top}catch(e){}
+
+/* ---------- 推奨ロジック ---------- */
+const val=c=>S.basis==='c'?c.c:c.t;
+function pick(d,allowDr){
+  const L=S.clubs.map((c,i)=>Object.assign({i},c)).filter(c=>allowDr||!c.dr);
+  if(d<12)return{putt:true};
+  const w=L.filter(c=>val(c)>=d-3&&val(c)<=d+8).sort((a,b)=>a.i-b.i);
+  if(w.length)return{club:w[0],L};
+  const longest=L.slice().sort((a,b)=>val(b)-val(a)||a.i-b.i)[0];
+  if(d>val(longest)+8)return{far:true,club:longest,L};
+  const gap=c=>Math.abs(val(c)-d),m=Math.min(...L.map(gap));
+  return{club:L.filter(c=>gap(c)<=m+3).sort((a,b)=>a.i-b.i)[0],L};
+}
+function neighbors(club,L){
+  const s=L.slice().sort((a,b)=>val(a)-val(b)||a.i-b.i);
+  const shorter=s.filter(c=>val(c)<val(club)).pop();
+  const longer=s.find(c=>val(c)>val(club));
+  return{shorter,longer};
+}
+const esc=s=>String(s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+
+function renderRec(){
+  const raw=Math.max(0,Math.round(+S.dist||0)), el=+S.elev||0;
+  const d=Math.max(0,raw+el);
+  const plan=[];let rem=d,first=true;
+  while(plan.length<4){
+    const r=pick(rem,S.teeShot&&first);
+    if(!r.far){plan.push(Object.assign({rem},r));break}
+    plan.push({club:r.club,rem,go:true,L:r.L});rem=Math.max(0,rem-val(r.club));first=false;
+  }
+  const p0=plan[0];let h='';
+  const effTxt=el?`実質 <b class="num">${d}</b> yd（${raw}yd ${el>0?'＋':'−'}${Math.abs(el)}yd ${el>0?'打ち上げ':'打ち下ろし'}）`:`残り <b class="num">${d}</b> yd（平坦）`;
+  if(p0.putt){
+    h=`<div class="club"><span class="flag"></span>パター／転がし</div><div class="spec">グリーン外なら PW か 9番アイアン で小さく転がす</div>`;
+  }else{
+    const c=p0.club;
+    h=`<div class="club"><span class="flag"></span>${esc(c.n)}</div>
+       <div class="spec">キャリー <b class="num">${c.c}</b> ／ トータル <b class="num">${c.t}</b> yd</div>`;
+    if(plan.length===1){
+      const nb=neighbors(c,p0.L);
+      h+=`<div class="alt"><div>短めなら<b>${nb.shorter?esc(nb.shorter.n)+' '+val(nb.shorter):'—'}</b></div><div>長めなら<b>${nb.longer?esc(nb.longer.n)+' '+val(nb.longer):'—'}</b></div></div>`;
+      if(S.basis==='t'&&c.c<d-15&&d>40)h+=`<div class="warn">キャリーは${c.c}ydなので、グリーン手前のバンカーや池を越える場面は「基準：キャリー」に切り替えてください。</div>`;
+    }else{
+      h+=`<ol class="plan">`+plan.map((p,k)=>{
+        if(p.putt)return`<li><span>${k+1}打目</span><span>パター／転がし</span><span>残り${p.rem}yd</span></li>`;
+        return`<li><span>${k+1}打目</span><span>${esc(p.club.n)}</span><span>残り${p.rem}yd</span></li>`}).join('')+`</ol>
+        <div class="warn">1回では届かない距離です。無理せず、打ちやすいクラブで刻む計画です。</div>`;
+    }
+  }
+  h+=`<div class="eff">${effTxt}</div>`;
+  $('#recBody').innerHTML=h;
+  $('#drKey').classList.toggle('hide',!(p0.club&&p0.club.dr));
+}
+
+/* ---------- 画面 ---------- */
+function render(){
+  const i=S.hole-1;
+  $('#hNo').textContent=S.hole+'番';
+  $('#hInfo').textContent=`PAR${PAR[i]} · ${YD[S.tee][i]}Y（${S.tee}）${S.greens[S.hole]?' · ⛳登録済':''}`;
+  $('#tees').innerHTML=Object.keys(YD).map(t=>`<button data-t="${t}" aria-pressed="${t===S.tee}">${t}</button>`).join('');
+  if(document.activeElement!==$('#dist'))$('#dist').value=Math.round(+S.dist||0);
+  $('#elev').value=S.elev;
+  const e=+S.elev;
+  $('#elLbl').textContent=e===0?'平坦':e>0?`打ち上げ +${e}m（${e}yd長め）`:`打ち下ろし ${e}m（${-e}yd短め）`;
+  $('#teeBtn').setAttribute('aria-pressed',S.teeShot);
+  $('#basisBtn').setAttribute('aria-pressed',S.basis==='c');
+  $('#basisBtn').firstChild.textContent=S.basis==='c'?'基準：キャリー':'基準：トータル';
+  $('#basisBtn').querySelector('span').textContent=S.basis==='c'?'タップでトータルに':'タップでキャリーに';
+  $('#autoBtn').textContent='GPS連動：'+(S.auto?'ON':'OFF');
+  const regs=Object.keys(S.greens).map(Number).sort((a,b)=>a-b);
+  $('#greenList').textContent=regs.length?`グリーン登録済み：${regs.join('・')}番（${regs.length}/18）`:'グリーンはまだ登録されていません。';
+  renderRec();save();
+}
+function setHole(h){
+  S.hole=(h+17)%18+1;S.dist=YD[S.tee][S.hole-1];S.elev=0;S.teeShot=true;S.auto=true;
+  render();if(me)updateGPS();
+}
+$('#prev').onclick=()=>setHole(S.hole-1);
+$('#next').onclick=()=>setHole(S.hole+1);
+$('#tees').onclick=e=>{const t=e.target.closest('button');if(!t)return;S.tee=t.dataset.t;if(S.teeShot)S.dist=YD[S.tee][S.hole-1];render()};
+document.querySelector('.steps').onclick=e=>{const b=e.target.closest('button');if(!b)return;S.dist=Math.max(0,Math.round(+S.dist||0)+(+b.dataset.d));S.auto=false;render()};
+$('#dist').oninput=e=>{S.dist=Math.max(0,+e.target.value||0);S.auto=false;renderRec();save();$('#autoBtn').textContent='GPS連動：OFF'};
+$('#dist').onfocus=e=>e.target.select();
+$('#elev').oninput=e=>{S.elev=+e.target.value;S.elevManual=true;render()};
+$('#el0').onclick=()=>{S.elev=0;render()};
+$('#teeBtn').onclick=()=>{S.teeShot=!S.teeShot;render()};
+$('#basisBtn').onclick=()=>{S.basis=S.basis==='c'?'t':'c';render()};
+
+/* 飛距離表 */
+function renderTable(){
+  $('#ctb').innerHTML=S.clubs.map((c,i)=>`<tr><td>${esc(c.n)}</td><td><input class="num" inputmode="numeric" data-i="${i}" data-k="c" value="${+c.c}"></td><td><input class="num" inputmode="numeric" data-i="${i}" data-k="t" value="${+c.t}"></td></tr>`).join('');
+}
+$('#ctb').oninput=e=>{const t=e.target;if(!t.dataset.k)return;S.clubs[+t.dataset.i][t.dataset.k]=Math.max(0,+t.value||0);renderRec();save()};
+$('#ctReset').onclick=()=>{S.clubs=clone(CL0);renderTable();render()};
+
+/* バックアップ */
+$('#expBtn').onclick=async()=>{const t=JSON.stringify({greens:S.greens,clubs:S.clubs});$('#bk').value=t;try{await navigator.clipboard.writeText(t);$('#bkMsg').textContent='コピーしました。メモ等に貼って保存してください。'}catch(e){$('#bkMsg').textContent='上の文字を長押ししてコピーしてください。'}};
+$('#impBtn').onclick=()=>{try{const o=JSON.parse($('#bk').value);if(o.greens&&typeof o.greens==='object')S.greens=o.greens;if(Array.isArray(o.clubs)&&o.clubs.length===CL0.length)S.clubs=o.clubs;renderTable();render();drawMarks();$('#bkMsg').textContent='読み込みました。'}catch(e){$('#bkMsg').textContent='読み込めませんでした。書き出した文字をそのまま貼ってください。'}};
+
+/* ---------- GPS ---------- */
+let me=null,watchId=null;
+const hav=(a,b)=>{const R=6371008,r=Math.PI/180,dl=(b.lat-a.lat)*r,dn=(b.lon-a.lon)*r;const x=Math.sin(dl/2)**2+Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(x))};
+const yd=m=>m*1.09361;
+function gpsLine(){
+  const g=S.greens[S.hole];let t='';
+  if(!me){$('#gline').innerHTML=watchId!==null?'<span class="pill">GPS測位中…</span>':'';return}
+  t+=`<span class="pill ${S.auto?'on':''}">GPS ±${Math.round(me.acc)}m</span> `;
+  if(g)t+=`グリーンまで <b class="num">${Math.round(yd(hav(me,g)))}</b>yd`;else t+='このホールのグリーン未登録';
+  if(S.mark)t+=` ／ 記録地点から <b class="num">${Math.round(yd(hav(me,S.mark)))}</b>yd`;
+  $('#gline').innerHTML=t;
+}
+function elevDiff(g){
+  const ge=demAt(g.lat,g.lon)??(typeof g.el==='number'?g.el:null);
+  const mine=demAt(me.lat,me.lon);
+  if(ge!=null&&mine!=null)return{v:ge-mine,src:'保存した標高データより自動計算'};
+  if(ge!=null&&me.alt!=null){const v=ge-me.alt;if(Math.abs(v)<=20)return{v,src:'GPS高度より推定（誤差大きめ・参考）'}}
+  return null;
+}
+function updateGPS(){
+  const g=S.greens[S.hole];
+  if(me&&g&&S.auto){
+    S.dist=Math.round(yd(hav(me,g)));
+    const e=elevDiff(g);
+    if(e){S.elev=Math.max(-15,Math.min(15,Math.round(e.v)));$('#elSrc').textContent=e.src}
+    else $('#elSrc').textContent='高低差は自動で出せません。見た目で調整してください（1m≒1yd）';
+  }
+  render();gpsLine();drawMe();
+}
+function startGPS(){
+  if(!navigator.geolocation){$('#gpsMsg').textContent='この端末ではGPSが使えません。';return}
+  watchId=navigator.geolocation.watchPosition(p=>{
+    const c=p.coords;me={lat:c.latitude,lon:c.longitude,acc:c.accuracy,alt:c.altitude};
+    $('#gpsMsg').textContent='測位OK。精度 ±'+Math.round(c.accuracy)+'m'+(c.accuracy>15?'（空が開けた場所で数秒待つと良くなります）':'');
+    updateGPS();
+  },err=>{
+    $('#gpsMsg').textContent=err.code===1?'位置情報が許可されていません。設定 → Safari → 位置情報 を「許可」にしてください。':'測位できません。少し待つか、空が開けた場所へ。';
+    gpsLine();
+  },{enableHighAccuracy:true,maximumAge:2000,timeout:20000});
+  $('#gpsBtn').textContent='GPS 停止';$('#gpsBtn').classList.add('on');gpsLine();
+}
+function stopGPS(){if(watchId!==null)navigator.geolocation.clearWatch(watchId);watchId=null;me=null;$('#gpsBtn').textContent='GPS 開始';$('#gpsBtn').classList.remove('on');gpsLine()}
+$('#gpsBtn').onclick=()=>watchId===null?startGPS():stopGPS();
+$('#autoBtn').onclick=()=>{S.auto=!S.auto;updateGPS()};
+$('#hereBtn').onclick=()=>{if(!me){$('#gpsMsg').textContent='先に「GPS 開始」を押してください。';return}registerGreen(S.hole,me.lat,me.lon)};
+$('#markBtn').onclick=()=>{if(!me){$('#gpsMsg').textContent='先に「GPS 開始」を押してください。';return}S.mark={lat:me.lat,lon:me.lon};save();gpsLine();$('#gpsMsg').textContent='ボール地点を記録しました。次の地点まで歩くと飛んだ距離が出ます。'};
+
+function registerGreen(h,lat,lon){
+  const g={lat:+lat.toFixed(6),lon:+lon.toFixed(6),el:demAt(lat,lon)};
+  S.greens[h]=g;save();render();drawMarks();
+  $('#gpsMsg').textContent=h+'番のグリーンを登録しました。';
+  if(g.el==null){
+    const ctl=new AbortController();setTimeout(()=>ctl.abort(),4000);
+    fetch(`https://cyberjapandata2.gsi.go.jp/general/dem/scripts/getelevation.php?lon=${g.lon}&lat=${g.lat}&outtype=JSON`,{signal:ctl.signal})
+      .then(r=>r.json()).then(j=>{const v=parseFloat(j.elevation);if(isFinite(v)&&S.greens[h]===g){g.el=v;save()}}).catch(()=>{});
+  }
+  if(me)updateGPS();
+}
+
+/* 画面を消さない */
+let wl=null;
+async function wake(on){
+  try{if(on){wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>{if(!document.hidden){wl=null;$('#wakeBtn').textContent='画面を消さない：OFF'}})}else if(wl){await wl.release();wl=null}}catch(e){$('#gpsMsg').textContent='この端末では画面の常時点灯が使えません。設定の自動ロックを長めにしてください。'}
+  $('#wakeBtn').textContent='画面を消さない：'+(wl?'ON':'OFF');
+}
+let wantWake=false;
+$('#wakeBtn').onclick=()=>{wantWake=!wl;wake(wantWake)};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&wantWake&&!wl)wake(true)});
+
+/* ---------- 標高データ（国土地理院DEM、端末に保存） ---------- */
+const DEM={z:0,t:new Map()};
+const idb=()=>new Promise((res,rej)=>{try{const r=indexedDB.open('miho-dem',1);r.onupgradeneeded=()=>r.result.createObjectStore('t',{keyPath:'k'});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}catch(e){rej(e)}});
+async function idbAll(){const db=await idb();return new Promise((res,rej)=>{const q=db.transaction('t').objectStore('t').getAll();q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)})}
+async function idbPut(items){const db=await idb();return new Promise((res,rej)=>{const tx=db.transaction('t','readwrite');const st=tx.objectStore('t');st.clear();items.forEach(x=>st.put(x));tx.oncomplete=res;tx.onerror=()=>rej(tx.error)})}
+const tileXY=(lat,lon,z)=>{const n=2**z*256,r=lat*Math.PI/180;return[(lon+180)/360*n,(1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*n]};
+function demAt(lat,lon){
+  if(!DEM.z)return null;
+  const[px,py]=tileXY(lat,lon,DEM.z),tx=Math.floor(px/256),ty=Math.floor(py/256);
+  const a=DEM.t.get(tx+'/'+ty);if(!a)return null;
+  const v=a[(Math.floor(py)-ty*256)*256+(Math.floor(px)-tx*256)];
+  return v===-32768?null:v/10;
+}
+function parseDem(txt){
+  const a=new Int16Array(65536).fill(-32768);
+  txt.trim().split('\n').forEach((line,y)=>line.split(',').forEach((s,x)=>{if(y<256&&x<256&&s!=='e'){const v=parseFloat(s);if(isFinite(v))a[y*256+x]=Math.round(v*10)}}));
+  return a;
+}
+async function getTiles(src,z,prog){
+  const pts=[[CENTER[0]+.012,CENTER[1]-.014],[CENTER[0]-.012,CENTER[1]+.014]];
+  Object.values(S.greens).forEach(g=>{pts.push([g.lat+.002,g.lon-.002],[g.lat-.002,g.lon+.002])});
+  const xs=pts.map(p=>Math.floor(tileXY(p[0],p[1],z)[0]/256)),ys=pts.map(p=>Math.floor(tileXY(p[0],p[1],z)[1]/256));
+  const list=[];for(let x=Math.min(...xs);x<=Math.max(...xs);x++)for(let y=Math.min(...ys);y<=Math.max(...ys);y++)list.push([x,y]);
+  const out=[];let n=0;prog.max=list.length;
+  for(const[x,y]of list){
+    const r=await fetch(`https://cyberjapandata.gsi.go.jp/xyz/${src}/${z}/${x}/${y}.txt`);
+    if(!r.ok)throw new Error('tile');
+    out.push({k:x+'/'+y,a:parseDem(await r.text())});prog.value=++n;
+  }
+  return out;
+}
+$('#demBtn').onclick=async()=>{
+  const prog=$('#demProg'),msg=$('#demMsg');prog.classList.remove('hide');msg.textContent='ダウンロード中…';
+  let z=15,tiles;
+  try{tiles=await getTiles('dem5a',15,prog)}catch(e){
+    try{z=14;tiles=await getTiles('dem10b',14,prog)}catch(e2){msg.textContent='ダウンロードできませんでした。Wi‑Fiにつないで再度お試しください。';prog.classList.add('hide');return}}
+  DEM.z=z;DEM.t=new Map(tiles.map(t=>[t.k,t.a]));
+  Object.values(S.greens).forEach(g=>{const v=demAt(g.lat,g.lon);if(v!=null)g.el=v});save();
+  try{await idbPut([{k:'meta',z},...tiles]);msg.textContent=`保存しました（${tiles.length}区画・${z===15?'5m':'10m'}メッシュ）。コース上では電波なしで高低差を自動計算します。`}
+  catch(e){msg.textContent='読み込みましたが端末に保存できませんでした。このページを閉じずにお使いください。'}
+  prog.classList.add('hide');if(me)updateGPS();
+};
+idbAll().then(rows=>{const m=rows.find(r=>r.k==='meta');if(!m)return;DEM.z=m.z;rows.forEach(r=>{if(r.k!=='meta')DEM.t.set(r.k,r.a)});$('#demMsg').textContent=`標高データ保存済み（${DEM.t.size}区画）。`}).catch(()=>{});
+
+/* ---------- 地図（国土地理院 航空写真） ---------- */
+let map=null,marks=null,meDot=null;
+const loadCss=h=>new Promise(r=>{const l=document.createElement('link');l.rel='stylesheet';l.href=h;l.onload=l.onerror=r;document.head.appendChild(l)});
+const loadJs=s=>new Promise((r,j)=>{const e=document.createElement('script');e.src=s;e.onload=r;e.onerror=j;document.head.appendChild(e)});
+function drawMarks(){
+  if(!map)return;marks.clearLayers();
+  Object.entries(S.greens).forEach(([h,g])=>L.circleMarker([g.lat,g.lon],{radius:9,color:'#fff',weight:2,fillColor:'#e0313a',fillOpacity:.95}).bindTooltip(h,{permanent:true,direction:'top',className:'lbl',offset:[0,-8]}).addTo(marks));
+}
+function drawMe(){if(!map||!me)return;if(!meDot)meDot=L.circleMarker([me.lat,me.lon],{radius:7,color:'#fff',weight:2,fillColor:'#1d6cf2',fillOpacity:1}).addTo(map);else meDot.setLatLng([me.lat,me.lon])}
+$('#mapHole').innerHTML=Array.from({length:18},(_,i)=>`<option value="${i+1}">${i+1}番（PAR${PAR[i]}）</option>`).join('');
+$('#mapBtn').onclick=async()=>{
+  const box=$('#mapBox');box.classList.toggle('hide');if(box.classList.contains('hide')||map)return;
+  $('#mapHole').value=S.hole;
+  try{
+    await loadCss('https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css');
+    if(!window.L)await loadJs('https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js');
+  }catch(e){$('#gpsMsg').textContent='地図を読み込めません。電波の良い場所で開いてください。';return}
+  map=L.map('map',{zoomControl:true}).setView(CENTER,16);
+  L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg',{maxZoom:19,maxNativeZoom:18,attribution:'国土地理院'}).addTo(map);
+  marks=L.layerGroup().addTo(map);drawMarks();drawMe();
+  map.on('click',e=>{const h=+$('#mapHole').value;registerGreen(h,e.latlng.lat,e.latlng.lng);if(h<18)$('#mapHole').value=h+1});
+};
+
+/* Claude内（iframe）ではGPS不可 */
+if(inFrame){$('#frameNote').classList.remove('hide');$('#gpsTools').classList.add('hide')}
+/* オフライン用 Service Worker（GitHub Pages版のみ） */
+if(!inFrame&&'serviceWorker' in navigator&&location.protocol==='https:'){navigator.serviceWorker.register('sw.js').catch(()=>{})}
+
+renderTable();render();
+}
+</script>
+</body>
+</html>
