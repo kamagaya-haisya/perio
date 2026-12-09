@@ -120,7 +120,7 @@ h2{font-size:15px;margin:0 0 8px;color:var(--mut);font-weight:700}
 </section>
 
 <style>
-#cmap{height:58vh;min-height:300px;border-radius:14px;overflow:hidden;margin-top:8px;background:#d3e6c8}
+#cmap{height:58vh;min-height:300px;border-radius:14px;overflow:hidden;margin-top:8px;background:#2f6d36}
 .ml{display:inline-block;transform:translate(-50%,-160%);background:#e0313a;color:#fff;font:700 12px/1.2 sans-serif;padding:1px 5px;border-radius:6px;white-space:nowrap}
 .ml.cur{background:#ffd400;color:#000;font-size:14px}
 .ml.d{background:rgba(0,0,0,.78);transform:translate(-50%,-50%);font-size:14px}
@@ -492,10 +492,9 @@ function cmBaseDraw(){
   cmBase.clearLayers();cmStrips=[];
   if(S.cmPhoto)return;
   const poly=(p,o)=>L.polygon(p,Object.assign({stroke:false,fillOpacity:1,interactive:false},o)).addTo(cmBase);
-  if(CD&&CD.outline)poly(CD.outline,{fillColor:'#2f6d36'});
   const gp=h=>{const g=S.greens[h];return g?[g.lat,g.lon]:HP[h][HP[h].length-1]};
   for(let h=1;h<=18;h++){const p=HP[h].slice(0,-1).concat([gp(h)]);
-    [[74,'#5c9a49'],[34,'#8fd36b']].forEach(([m,c])=>{const l=L.polyline(p,{color:c,weight:4,lineCap:'round',lineJoin:'round',interactive:false}).addTo(cmBase);cmStrips.push({l,m})})}
+    [[64,'#5c9a49'],[34,'#8fd36b']].forEach(([m,c])=>{const l=L.polyline(p,{color:c,weight:4,lineCap:'round',lineJoin:'round',interactive:false}).addTo(cmBase);cmStrips.push({l,m})})}
   if(CD){(CD.water||[]).forEach(p=>poly(p,{fillColor:'#4aa3dc'}));(CD.bunkers||[]).forEach(p=>poly(p,{fillColor:'#efe0b0'}))}
   for(let h=1;h<=18;h++){
     L.circle(HP[h][0],{radius:8,color:'#fff',weight:1,fillColor:'#b9e894',fillOpacity:1,interactive:false}).addTo(cmBase);
