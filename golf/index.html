@@ -120,10 +120,13 @@ h2{font-size:15px;margin:0 0 8px;color:var(--mut);font-weight:700}
 </section>
 
 <style>
-#cmap{height:58vh;min-height:300px;border-radius:14px;overflow:hidden;margin-top:8px;background:var(--g2)}
+#cmap{height:58vh;min-height:300px;border-radius:14px;overflow:hidden;margin-top:8px;background:#d3e6c8}
 .ml{display:inline-block;transform:translate(-50%,-160%);background:#e0313a;color:#fff;font:700 12px/1.2 sans-serif;padding:1px 5px;border-radius:6px;white-space:nowrap}
 .ml.cur{background:#ffd400;color:#000;font-size:14px}
 .ml.d{background:rgba(0,0,0,.78);transform:translate(-50%,-50%);font-size:14px}
+.ml.no{transform:translate(-50%,-50%);background:#8a5a2b;border:2px solid #fff;border-radius:50%;min-width:24px;height:24px;line-height:20px;text-align:center;padding:0 2px;font-size:13px;box-shadow:0 1px 3px rgba(0,0,0,.4)}
+.ml.no.cur{background:#ffd400;color:#000;min-width:30px;height:30px;line-height:26px;font-size:16px}
+.ml.flag{transform:translate(-50%,-50%);width:12px;height:12px;padding:0;border:2px solid #fff;border-radius:50%;background:#e0313a}
 </style>
 <section class="card" id="cmCard">
   <div class="eh"><h2>コースマップ</h2><button id="cmBtn">マップを開く</button></div>
@@ -131,7 +134,7 @@ h2{font-size:15px;margin:0 0 8px;color:var(--mut);font-weight:700}
   <div id="cmBox" class="hide">
     <div id="cmap"></div>
     <p class="small" id="cmInfo"></p>
-    <div class="row"><button id="cmFit">現在地とグリーンを表示</button></div>
+    <div class="row"><button id="cmFit">現在地とグリーンを表示</button><button id="cmMode">航空写真にする</button></div>
   </div>
   <div class="row" id="cmSaveRow" style="margin-top:8px"><button id="cmSave">マップを端末に保存（今夜Wi‑Fiで1回）</button></div>
   <progress id="cmProg" class="hide" max="1" value="0"></progress>
@@ -478,14 +481,36 @@ $('#mapBtn').onclick=async()=>{
 };
 
 /* ---------- コースマップ ---------- */
-let cm=null,cmL=null,cmTap=null;
+let cm=null,cmL=null,cmTap=null,cmBase=null,cmTiles=null,cmKey='',CD=null,cmStrips=[];
+const HP={"1":[[36.016958,140.342721],[36.017592,140.34567],[36.018452,140.346661]],"2":[[36.017886,140.346994],[36.016646,140.345278],[36.015542,140.342068]],"3":[[36.015029,140.342004],[36.016026,140.345468]],"4":[[36.016356,140.346219],[36.012606,140.346295]],"5":[[36.012963,140.345356],[36.014385,140.345544]],"6":[[36.015145,140.34559],[36.012327,140.341995]],"7":[[36.012807,140.342006],[36.014137,140.343363]],"8":[[36.014502,140.342871],[36.014531,140.339115]],"9":[[36.015439,140.338377],[36.016295,140.342177]],"10":[[36.018614,140.341944],[36.020531,140.343414],[36.021334,140.344053]],"11":[[36.022076,140.343849],[36.020262,140.342283],[36.019542,140.341372]],"12":[[36.01853,140.341084],[36.01884,140.33982]],"13":[[36.019431,140.340403],[36.021439,140.342382],[36.023161,140.343483]],"14":[[36.023626,140.343959],[36.021756,140.344859],[36.020561,140.344695]],"15":[[36.019982,140.344015],[36.020001,140.346327]],"16":[[36.020278,140.346936],[36.021984,140.345821],[36.022693,140.345207]],"17":[[36.023014,140.345301],[36.020393,140.34742]],"18":[[36.019932,140.347712],[36.017587,140.342916]]};
+const mpp=()=>40075016.686*Math.cos(cm.getCenter().lat*Math.PI/180)/(256*2**cm.getZoom());
+function cmWidths(){if(!cm)return;const k=mpp();cmStrips.forEach(s=>s.l.setStyle({weight:Math.max(3,s.m/k)}))}
+async function loadCD(){if(CD)return CD;try{CD=await (await fetch('course.json')).json()}catch(e){CD={}}return CD}
+function cmModeLbl(){$('#cmMode').textContent=S.cmPhoto?'イラストにする':'航空写真にする'}
+function cmBaseDraw(){
+  const key=S.hole+JSON.stringify(S.greens)+(S.cmPhoto?1:0);if(key===cmKey)return;cmKey=key;
+  cmBase.clearLayers();cmStrips=[];
+  if(S.cmPhoto)return;
+  const poly=(p,o)=>L.polygon(p,Object.assign({stroke:false,fillOpacity:1,interactive:false},o)).addTo(cmBase);
+  if(CD&&CD.outline)poly(CD.outline,{fillColor:'#2f6d36'});
+  const gp=h=>{const g=S.greens[h];return g?[g.lat,g.lon]:HP[h][HP[h].length-1]};
+  for(let h=1;h<=18;h++){const p=HP[h].slice(0,-1).concat([gp(h)]);
+    [[74,'#5c9a49'],[34,'#8fd36b']].forEach(([m,c])=>{const l=L.polyline(p,{color:c,weight:4,lineCap:'round',lineJoin:'round',interactive:false}).addTo(cmBase);cmStrips.push({l,m})})}
+  if(CD){(CD.water||[]).forEach(p=>poly(p,{fillColor:'#4aa3dc'}));(CD.bunkers||[]).forEach(p=>poly(p,{fillColor:'#efe0b0'}))}
+  for(let h=1;h<=18;h++){
+    L.circle(HP[h][0],{radius:8,color:'#fff',weight:1,fillColor:'#b9e894',fillOpacity:1,interactive:false}).addTo(cmBase);
+    L.circle(gp(h),{radius:16,color:'#fff',weight:2,fillColor:'#c9f5a0',fillOpacity:1,interactive:false}).addTo(cmBase);
+    L.marker(HP[h][0],{icon:lbl(h,'no'+(h===S.hole?' cur':'')),interactive:false}).addTo(cmBase)}
+  cmWidths();
+}
 const TILE='https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg';
 const LCSS='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css',LJS='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js';
 const lbl=(t,cls)=>L.divIcon({className:'',html:`<span class="ml ${cls||''}">${t}</span>`,iconSize:null});
 function cmDraw(){
-  if(!cm)return;cmL.clearLayers();
+  if(!cm)return;cmBaseDraw();cmL.clearLayers();
   const g=S.greens[S.hole];
-  Object.entries(S.greens).forEach(([h,p])=>{const cur=+h===S.hole;
+  if(!S.cmPhoto){if(g)L.marker([g.lat,g.lon],{icon:lbl('','flag'),interactive:false}).addTo(cmL)}
+  else Object.entries(S.greens).forEach(([h,p])=>{const cur=+h===S.hole;
     L.circleMarker([p.lat,p.lon],{radius:cur?10:6,color:'#fff',weight:2,fillColor:cur?'#ffd400':'#e0313a',fillOpacity:1,interactive:false}).addTo(cmL);
     L.marker([p.lat,p.lon],{icon:lbl(+h,cur?'cur':''),interactive:false}).addTo(cmL)});
   const seg=(a,b,col)=>{L.polyline([[a.lat,a.lon],[b.lat,b.lon]],{color:col,weight:3,dashArray:'6 6',interactive:false}).addTo(cmL);L.marker([(a.lat+b.lat)/2,(a.lon+b.lon)/2],{icon:lbl(Math.round(yd(hav(a,b)))+'yd','d'),interactive:false}).addTo(cmL)};
@@ -512,18 +537,22 @@ $('#cmBtn').onclick=async()=>{
   if(!open)return;
   if(!cm){
     try{await ensureL()}catch(e){$('#cmMsg').textContent='地図を読み込めません。電波の良い場所で開くか、先に「マップを端末に保存」を押してください。';box.classList.add('hide');$('#cmBtn').textContent='マップを開く';return}
-    cm=L.map('cmap',{zoomControl:true});
-    L.tileLayer(TILE,{maxZoom:19,maxNativeZoom:18,crossOrigin:true,attribution:'国土地理院'}).addTo(cm);
-    cmL=L.layerGroup().addTo(cm);
+    cm=L.map('cmap',{zoomControl:true,minZoom:14,maxZoom:19});
+    cmTiles=L.tileLayer(TILE,{maxZoom:19,maxNativeZoom:18,crossOrigin:true,attribution:'国土地理院'});
+    cm.attributionControl.addAttribution('コース図：© OpenStreetMap contributors をもとに作成（一部推定）');
+    cmBase=L.layerGroup().addTo(cm);cmL=L.layerGroup().addTo(cm);
+    cm.on('zoomend',cmWidths);
+    await loadCD();if(S.cmPhoto)cmTiles.addTo(cm);cmModeLbl();
     cm.on('click',e=>{cmTap={lat:e.latlng.lat,lon:e.latlng.lng};cmDraw()});
   }
   setTimeout(()=>{cm.invalidateSize();cmFit()},60);
 };
 $('#cmFit').onclick=cmFit;
+$('#cmMode').onclick=()=>{S.cmPhoto=!S.cmPhoto;save();if(cm){if(S.cmPhoto)cmTiles.addTo(cm);else cmTiles.remove();cmKey='';cmDraw()}cmModeLbl()};
 $('#cmSave').onclick=async()=>{
   const prog=$('#cmProg'),msg=$('#cmMsg');
   if(!('caches' in window)){msg.textContent='この端末では保存できません。';return}
-  const urls=[LCSS,LJS],B=[36.0245,140.3370,36.0105,140.3500];
+  const urls=[LCSS,LJS,new URL('course.json',location.href).href],B=[36.0245,140.3370,36.0105,140.3500];
   for(let z=15;z<=18;z++){const a=tileXY(B[0],B[1],z).map(v=>Math.floor(v/256)),b=tileXY(B[2],B[3],z).map(v=>Math.floor(v/256));for(let x=a[0];x<=b[0];x++)for(let y=a[1];y<=b[1];y++)urls.push(TILE.replace('{z}',z).replace('{x}',x).replace('{y}',y))}
   prog.classList.remove('hide');prog.max=urls.length;prog.value=0;msg.textContent='保存中…';
   let c;try{c=await caches.open('miho-navi-v1')}catch(e){msg.textContent='この端末では保存できません。';prog.classList.add('hide');return}
