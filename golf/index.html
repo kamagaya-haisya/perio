@@ -155,16 +155,16 @@ progress{width:100%;height:10px}
       <button id="hereBtn">今いる場所をこのホールのグリーンに登録</button>
       <button id="markBtn">ボール地点を記録（飛距離測定）</button>
       <button id="wakeBtn">画面を消さない：OFF</button>
-      <button id="mapBtn">地図でグリーンを登録</button>
+      <button id="mapBtn">グリーン位置を地図で確認・修正</button>
     </div>
-    <p class="small" id="gpsMsg">GPSは電波がなくても動きます（衛星を使うため）。</p>
+    <p class="small" id="gpsMsg">18ホールのグリーン位置は登録済みです。「GPS 開始」を押すだけで距離が出ます（電波がなくても動きます）。</p>
     <div style="margin-top:6px">
       <button id="demBtn" style="width:100%">コースの標高データを保存（今夜Wi‑Fiで1回）</button>
       <progress id="demProg" class="hide" max="1" value="0"></progress>
       <p class="small" id="demMsg"></p>
     </div>
     <div id="mapBox" class="hide">
-      <div class="row"><label for="mapHole">登録するホール</label><select id="mapHole" style="min-height:44px;border-radius:10px;padding:0 8px"></select><span class="small">写真のグリーン中央をタップ → 次のホールへ自動で進みます</span></div>
+      <div class="row"><label for="mapHole">登録するホール</label><select id="mapHole" style="min-height:44px;border-radius:10px;padding:0 8px"></select><span class="small">ずれている時だけ、写真のグリーン中央をタップして直せます</span><button id="g0Btn">全ホール初期位置に戻す</button></div>
       <div id="map"></div>
       <p class="small">ホール番号の確認は <a href="https://booking.gora.golf.rakuten.co.jp/guide/layout_disp/c_id/80114" target="_blank" rel="noopener">コースレイアウト（楽天GORA）</a> を見比べてください。航空写真：国土地理院。</p>
     </div>
@@ -214,10 +214,13 @@ const YD={
  Red:[300,482,276,362,118,447,149,293,297,285,280,107,407,303,118,215,304,449]};
 const CENTER=[36.0175,140.3418];
 const KEY='miho-golf-v1';
+const GREENS0={1:[36.018452,140.346661],2:[36.015542,140.342068],3:[36.016026,140.345468],4:[36.012606,140.346295],5:[36.014385,140.345544],6:[36.012327,140.341995],7:[36.014137,140.343363],8:[36.014531,140.339115],9:[36.016295,140.342177],10:[36.021334,140.344053],11:[36.019542,140.341372],12:[36.018840,140.339820],13:[36.023161,140.343483],14:[36.020561,140.344695],15:[36.020001,140.346327],16:[36.022693,140.345207],17:[36.020393,140.347420],18:[36.017587,140.342916]};
+const greens0=()=>{const o={};for(const k in GREENS0)o[k]={lat:GREENS0[k][0],lon:GREENS0[k][1],el:null};return o};
 const clone=a=>a.map(c=>Object.assign({},c));
 let S={hole:1,tee:'White',dist:389,elev:0,teeShot:true,basis:'t',auto:true,clubs:clone(CL0),greens:{},mark:null};
 try{const o=JSON.parse(localStorage.getItem(KEY));if(o)Object.assign(S,o)}catch(e){}
 if(!Array.isArray(S.clubs)||S.clubs.length!==CL0.length)S.clubs=clone(CL0);
+if(S.gv!==1){S.greens=greens0();S.gv=1}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
 let inFrame=true;try{inFrame=window.self!==window.top}catch(e){}
 
@@ -290,7 +293,7 @@ function render(){
   $('#basisBtn').querySelector('span').textContent=S.basis==='c'?'タップでトータルに':'タップでキャリーに';
   $('#autoBtn').textContent='GPS連動：'+(S.auto?'ON':'OFF');
   const regs=Object.keys(S.greens).map(Number).sort((a,b)=>a-b);
-  $('#greenList').textContent=regs.length?`グリーン登録済み：${regs.join('・')}番（${regs.length}/18）`:'グリーンはまだ登録されていません。';
+  $('#greenList').textContent=regs.length===18?'グリーン位置：18ホールすべて登録済み':regs.length?`グリーン登録済み：${regs.join('・')}番（${regs.length}/18）`:'グリーンはまだ登録されていません。';
   renderRec();save();
 }
 function setHole(h){
@@ -452,9 +455,10 @@ $('#mapBtn').onclick=async()=>{
   map=L.map('map',{zoomControl:true}).setView(CENTER,16);
   L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg',{maxZoom:19,maxNativeZoom:18,attribution:'国土地理院'}).addTo(map);
   marks=L.layerGroup().addTo(map);drawMarks();drawMe();
-  map.on('click',e=>{const h=+$('#mapHole').value;registerGreen(h,e.latlng.lat,e.latlng.lng);if(h<18)$('#mapHole').value=h+1});
+  map.on('click',e=>{const h=+$('#mapHole').value;registerGreen(h,e.latlng.lat,e.latlng.lng)});
 };
 
+$('#g0Btn').onclick=()=>{S.greens=greens0();save();render();drawMarks();if(me)updateGPS();$('#gpsMsg').textContent='全ホールのグリーン位置を初期値に戻しました。'};
 /* Claude内（iframe）ではGPS不可 */
 if(inFrame){$('#frameNote').classList.remove('hide');$('#gpsTools').classList.add('hide')}
 /* オフライン用 Service Worker（GitHub Pages版のみ） */
