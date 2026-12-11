@@ -12,6 +12,12 @@ window.addEventListener('error',function(e){
   var b=document.getElementById('jserr');
   if(b){b.style.display='block';b.textContent='エラーが起きました：'+window.__errs.join(' / ')+'　この画面を撮影して送ってください。';}
 });
+window.addEventListener('unhandledrejection',function(e){
+  var m=(e.reason&&(e.reason.message||e.reason))||'promise';
+  window.__errs.push('非同期: '+m);
+  var b=document.getElementById('jserr');
+  if(b){b.style.display='block';b.textContent='エラーが起きました：'+window.__errs.join(' / ')+'　この画面を撮影して送ってください。';}
+});
 </script>
 <style>
 /* VOICE: 診療台の横で一瞬で読める、静かで確実な道具
@@ -211,7 +217,7 @@ details.help summary{padding:12px 0;font-weight:600;cursor:pointer}
       <div class="row"><label>保存先URL <input type="url" id="surl" style="width:min(560px,80vw)" autocomplete="off"></label></div>
     </details>
   </div>
-  <div id="syncOn" hidden>
+  <div id="syncOnBox" hidden>
     <div class="row">
       <button class="btn pri" id="bSyncNow">今すぐ同期</button>
       <button class="btn" id="bDisconnect">この端末の接続を解除</button>
@@ -285,7 +291,7 @@ details.help summary{padding:12px 0;font-weight:600;cursor:pointer}
 </style>
 
 <script>
-{
+(function(){
 'use strict';
 /* ---------- 基本 ---------- */
 const QN={UR:'右上',UL:'左上',LR:'右下',LL:'左下'};
@@ -610,7 +616,7 @@ function flash(){const e=$('#posMain');e.classList.add('flash');clearTimeout(fla
 /* ---------- 音（確認音をオンにした時だけ使う） ---------- */
 let actx=null;
 function ensureAudio(){if(!settings.beep)return;try{if(!actx)actx=new (window.AudioContext||window.webkitAudioContext)();if(actx.state==='suspended')actx.resume()}catch(e){}}
-function beep(f){
+function playBeep(f){
   if(!settings.beep||!actx)return;
   try{const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=f;g.gain.value=.08;o.connect(g);g.connect(actx.destination);const t=actx.currentTime;g.gain.exponentialRampToValueAtTime(.0001,t+.09);o.start(t);o.stop(t+.1)}catch(e){}
 }
@@ -632,15 +638,15 @@ function feedSeg(key,text,isFinal,prevKey){
   const st=clone(s.base);let ok=0,rej=0;const fx=[];
   toks.slice(s.skip).forEach(tk=>{const r=applyTok(st,tk);if(r==='ok')ok++;else if(r==='rej')rej++;else if(r==='fx')fx.push(tk.t)});
   state=st;
-  if(ok>s.ok){beep(880);flash()}
-  if(rej>s.rej)beep(220);
+  if(ok>s.ok){playBeep(880);flash()}
+  if(rej>s.rej)playBeep(220);
   s.ok=Math.max(s.ok,ok);s.rej=Math.max(s.rej,rej);
   for(let k=s.fx;k<fx.length;k++)runFx(fx[k]);
   s.fx=Math.max(s.fx,fx.length);
   if(isFinal)s.final=true;
 }
 function runFx(c){if(c==='p'){stopAll();setTimeout(openPrint,300)}else if(c==='z')stopAll()}
-function heard(t,html){const h=$('#heard');if(html)h.innerHTML=t;else h.textContent=t}
+function setHeard(t,html){const h=$('#heard');if(html)h.innerHTML=t;else h.textContent=t}
 // 手で操作したら、聞き取り途中の発話の基準をいまの状態に置き直す
 function manual(fn){
   fn();
@@ -672,7 +678,7 @@ function stopSR(){
   if(!want&&!running)return;
   want=false;clearTimeout(restartT);clearTimeout(recycleT);
   try{rec&&rec.stop()}catch(e){}
-  wakeOff();setMic(false);heard('聞き取りを止めました');
+  wakeOff();setMic(false);setHeard('聞き取りを止めました');
 }
 function srFail(reason,detail){
   want=false;running=false;setMic(false);wakeOff();
@@ -687,7 +693,7 @@ function startRec(){
   try{rec=new SR();rec.lang='ja-JP';rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=1}
   catch(e){srFail('開始できない','音声認識を開始できませんでした。');return}
   const myIdx=segIdx;
-  rec.onstart=()=>{running=true;setMic(true);heard('聞き取り中… 話してください')};
+  rec.onstart=()=>{running=true;setMic(true);setHeard('聞き取り中… 話してください')};
   rec.onresult=e=>{
     if(myIdx!==segIdx)return;
     fails=0;srHadResult=true;lastResultAt=Date.now();let lastText='';
@@ -695,7 +701,7 @@ function startRec(){
       const r=e.results[i];const text=r[0]?r[0].transcript:'';
       lastText=text;feedSeg(i,text,r.isFinal,i-1);
     }
-    heard('聞こえた：<b>'+esc(lastText.slice(-40))+'</b>',true);
+    setHeard('聞こえた：<b>'+esc(lastText.slice(-40))+'</b>',true);
     render();saveDraft();recycleWhenQuiet();
   };
   rec.onerror=e=>{
@@ -733,20 +739,20 @@ let kbOn=false,kbN=0;
 function startKB(){
   const d=$('#dict');showErr('');
   d.hidden=false;d.value='';segs={};kbN++;kbOn=true;setMic(true);wakeOn();
-  heard('キーボードのマイク（🎤）を押して話してください。終わったら右上のマイクボタンで終了');
+  setHeard('キーボードのマイク（🎤）を押して話してください。終わったら右上のマイクボタンで終了');
   d.focus();
 }
 function stopKB(){
   if(!kbOn)return;
   kbOn=false;const d=$('#dict');
   Object.keys(segs).forEach(k=>{segs[k].final=true});
-  d.blur();d.hidden=true;setMic(false);wakeOff();heard('聞き取りを止めました');
+  d.blur();d.hidden=true;setMic(false);wakeOff();setHeard('聞き取りを止めました');
 }
 $('#dict').addEventListener('input',()=>{
   if(!kbOn)return;
   const d=$('#dict');
   feedSeg('kb'+kbN,d.value,false);
-  heard('聞こえた：<b>'+esc(d.value.slice(-40))+'</b>',true);
+  setHeard('聞こえた：<b>'+esc(d.value.slice(-40))+'</b>',true);
   render();saveDraft();
 });
 $('#dict').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();const d=$('#dict');Object.keys(segs).forEach(k=>{segs[k].final=true});kbN++;d.value=''}});
@@ -813,26 +819,26 @@ function syncSettingsUI(){$('#mode').value=settings.mode;$('#inc8').checked=sett
 function rebuild(){build();state.cur=fwd(state,0);state.pcur=pfwd(state,0);state.last=-1;renderChart();saveDraft()}
 $('#mode').addEventListener('change',e=>{settings.mode=e.target.value;saveSettings();manual(rebuild)});
 $('#inc8').addEventListener('change',e=>{settings.inc8=e.target.checked;saveSettings();manual(rebuild)});
-$('#beep').addEventListener('change',e=>{settings.beep=e.target.checked;saveSettings();ensureAudio();beep(880)});
+$('#beep').addEventListener('change',e=>{settings.beep=e.target.checked;saveSettings();ensureAudio();playBeep(880)});
 $('#inmode').addEventListener('change',e=>{stopAll();settings.input=e.target.value;settings.srBroken=false;saveSettings();showErr('');updateDiag()});
 
 /* ---------- 記録 ---------- */
-function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>t.classList.remove('show'),2800)}
+function showToast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(showToast.t);showToast.t=setTimeout(()=>t.classList.remove('show'),2800)}
 function saveDraft(){lsSet(K_DRAFT,{state,mode:settings.mode,inc8:settings.inc8,pid:$('#pid').value,name:$('#pname').value,date:$('#pdate').value})}
 ['#pid','#pname','#pdate'].forEach(s=>$(s).addEventListener('input',saveDraft));
 const records=()=>lsGet(K_REC,[]);
 const ridOf=r=>r.pid+'|'+r.date+'|'+r.mode;
 const hasData=r=>Object.keys(r.v||{}).length>0||Object.keys(r.pcr||{}).length>0;
 $('#bSave').addEventListener('click',()=>{
-  const pid=$('#pid').value.trim();if(!pid){toast('カルテIDを入れてから保存してください');$('#pid').focus();return}
+  const pid=$('#pid').value.trim();if(!pid){showToast('カルテIDを入れてから保存してください');$('#pid').focus();return}
   const date=$('#pdate').value||today();
   const rs=records();
   const rec={pid,name:$('#pname').value.trim(),date,mode:settings.mode,inc8:settings.inc8,v:state.v,miss:state.miss,bop:state.bop,pcr:state.pcr,ts:Date.now()};
   const i=rs.findIndex(r=>ridOf(r)===ridOf(rec));
   if(i>=0)rs[i]=rec;else rs.push(rec);
-  if(!lsSet(K_REC,rs)){toast('保存できませんでした（プライベートブラウズでは保存できません）');return}
+  if(!lsSet(K_REC,rs)){showToast('保存できませんでした（プライベートブラウズでは保存できません）');return}
   markDirty(ridOf(rec));
-  toast('保存しました（ID '+pid+' / '+date+'）'+(syncOn()?'　クラウドにも送ります':''));
+  showToast('保存しました（ID '+pid+' / '+date+'）'+(syncOn()?'　クラウドにも送ります':''));
   syncSoon(300);
 });
 function loadRec(r,asNew){
@@ -843,7 +849,7 @@ function loadRec(r,asNew){
   }else{state=blank();state.v=clone(r.v||{});state.miss=clone(r.miss||{});state.bop=clone(r.bop||{});state.pcr=clone(r.pcr||{});$('#pdate').value=r.date}
   state.cur=fwd(state,0);state.pcur=pfwd(state,0);$('#pid').value=r.pid;$('#pname').value=r.name||'';
   manual(renderChart);closeModal();
-  toast(asNew?'前回（'+r.date+'）の欠損を引き継いで新しい検査を始めます':r.date+' の記録を開きました');
+  showToast(asNew?'前回（'+r.date+'）の欠損を引き継いで新しい検査を始めます':r.date+' の記録を開きました');
 }
 function pctOf(r){const s=blank();s.miss=r.miss||{};s.pcr=r.pcr||{};return Object.keys(s.pcr).length?pcrStats(s).pct:null}
 function openHist(){
@@ -884,8 +890,8 @@ $('#fImport').addEventListener('change',async e=>{
   try{
     const d=JSON.parse(await f.text());const inc=Array.isArray(d)?d:d.records;if(!Array.isArray(inc))throw 0;
     let n=0;inc.forEach(r=>{if(r&&r.pid&&r.date&&mergeRemote(r))n++});
-    toast(n+'件の記録を読み込みました');syncSoon(300);
-  }catch(err){toast('読み込めませんでした（このアプリのバックアップファイルを選んでください）')}
+    showToast(n+'件の記録を読み込みました');syncSoon(300);
+  }catch(err){showToast('読み込めませんでした（このアプリのバックアップファイルを選んでください）')}
   e.target.value='';
 });
 
@@ -960,14 +966,14 @@ async function syncNow(){
     }
     sync.lastPull=j.now;sync.lastSync=Date.now();sync.lastErr=bad?('読めないデータ '+bad+'件（別のパスワードで保存されたもの）'):'';saveSync();
     setSyncStatus();
-    if(got)toast('クラウドから '+got+' 件の記録を取り込みました');
+    if(got)showToast('クラウドから '+got+' 件の記録を取り込みました');
   }catch(e){
     sync.lastErr=e.message==='auth'?'パスワードが合いません':('通信できませんでした（'+e.message+'）。あとで自動的に再試行します');saveSync();setSyncStatus();
   }finally{syncing=false;updateDiag()}
 }
 function setSyncStatus(msg){
   const el=$('#syncStatus');
-  $('#syncSetup').hidden=syncOn();$('#syncOn').hidden=!syncOn();
+  $('#syncSetup').hidden=syncOn();$('#syncOnBox').hidden=!syncOn();
   if(!syncOn()){el.className='note2';el.textContent='未接続：記録はこの端末の中にだけ保存されています。';return}
   if(msg){el.className='note2';el.textContent=msg;return}
   const pend=Object.keys(sync.dirty).length;
@@ -976,10 +982,10 @@ function setSyncStatus(msg){
 }
 $('#bConnect').addEventListener('click',async()=>{
   const p1=$('#spass').value,p2=$('#spass2').value,url=($('#surl').value||'').trim();
-  if(!url){toast('保存先URLが設定されていません');return}
-  if(p1.length<8){toast('同期パスワードは8文字以上にしてください');return}
-  if(p1!==p2){toast('確認用のパスワードが一致しません');return}
-  if(!window.crypto||!crypto.subtle){toast('この画面では暗号化が使えません（https で開いてください）');return}
+  if(!url){showToast('保存先URLが設定されていません');return}
+  if(p1.length<8){showToast('同期パスワードは8文字以上にしてください');return}
+  if(p1!==p2){showToast('確認用のパスワードが一致しません');return}
+  if(!window.crypto||!crypto.subtle){showToast('この画面では暗号化が使えません（https で開いてください）');return}
   $('#bConnect').disabled=true;setSyncStatus('接続中…（数秒かかります）');$('#syncStatus').className='note2';
   try{
     const c=await deriveCreds(p1);
@@ -987,7 +993,7 @@ $('#bConnect').addEventListener('click',async()=>{
     sync=Object.assign(sync,{url,token:c.token,kraw:c.kraw,lastPull:0,lastErr:''});aesKey=null;
     records().forEach(r=>{sync.dirty[ridOf(r)]=1});saveSync();
     $('#spass').value='';$('#spass2').value='';
-    toast(j.init?'クラウドの保存先を初期設定しました':'接続しました。記録を取り込みます');
+    showToast(j.init?'クラウドの保存先を初期設定しました':'接続しました。記録を取り込みます');
     await syncNow();
   }catch(e){
     setSyncStatus();$('#syncStatus').className='note2 ng';
@@ -1024,7 +1030,7 @@ function openPrint(){
       '<div class="sum"><span>現在歯数 '+pres.length+'</span><span>測定部位 '+sites.length+'</span><span>4mm以上 '+n4+'部位（'+pct(n4)+'）</span><span>6mm以上 '+n6+'部位（'+pct(n6)+'）</span><span>BOP '+nb+'部位（'+pct(nb)+'）</span><span>動揺歯 '+mob+'歯</span></div>'+
       '<div class="memo">所見・メモ</div><div class="note">赤字：4mm以上　赤地：6mm以上　赤点：出血　斜線：欠損</div>';
   }
-  try{window.print()}catch(e){toast('印刷画面を開けませんでした。Safariの共有ボタン→「プリント」から印刷してください')}
+  try{window.print()}catch(e){showToast('印刷画面を開けませんでした。Safariの共有ボタン→「プリント」から印刷してください')}
 }
 $('#bPrint').addEventListener('click',openPrint);
 
@@ -1039,11 +1045,11 @@ function updateDiag(){
     'クラウド: '+(syncOn()?'接続済み':'未接続')+'　最終同期 '+(sync.lastSync?hm(sync.lastSync):'—')+'　'+(sync.lastErr||''),
     '暗号化機能: '+((window.crypto&&crypto.subtle)?'OK':'なし'),
     'JSエラー: '+(window.__errs.length?window.__errs.join(' / '):'なし'),
-    '版: 2026-12-09b'
+    '版: 2026-12-11a'
   ];
   $('#diagText').textContent=lines.join('\n');
 }
-$('#bDiagCopy').addEventListener('click',()=>{updateDiag();const t=$('#diagText').textContent;try{navigator.clipboard.writeText(t).then(()=>toast('コピーしました'),()=>toast('コピーできませんでした'))}catch(e){toast('コピーできませんでした')}});
+$('#bDiagCopy').addEventListener('click',()=>{updateDiag();const t=$('#diagText').textContent;try{navigator.clipboard.writeText(t).then(()=>showToast('コピーしました'),()=>showToast('コピーできませんでした'))}catch(e){showToast('コピーできませんでした')}});
 $('#diag').addEventListener('toggle',updateDiag);
 
 /* ---------- 起動 ---------- */
@@ -1059,9 +1065,10 @@ try{
   // 保存先URLは config.json から読む（アプリ本体を書き換えずに設定できるように）
   fetch('config.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(c=>{if(c&&c.syncUrl&&!sync.url&&!$('#surl').value)$('#surl').value=c.syncUrl}).catch(()=>{});
 }catch(e){
+  window.__errs.push('起動時: '+e.message);
   const b=$('#jserr');b.style.display='block';b.textContent='起動時のエラー：'+e.message+'　この画面を撮影して送ってください。';
 }
-}
+})();
 </script>
 </body>
 </html>
